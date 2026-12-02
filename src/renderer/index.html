@@ -66,9 +66,11 @@
         <label>PDF 页眉 <input id="pref-pdf-header" placeholder="可用 {title} {date} {page} {total}，| 分栏" /></label>
         <label>PDF 页脚 <input id="pref-pdf-footer" placeholder="可用 {title} {date} {page} {total}，| 分栏" /></label>
         <label class="check"><input id="pref-pdf-pages" type="checkbox" /> PDF 页脚显示页码</label>
+        <label>Word 导出 <select id="pref-docx-engine"><option value="builtin">内置（公式、图表为图片）</option><option value="pandoc">pandoc（公式可编辑，需安装 pandoc）</option></select></label>
         <label class="check"><input id="pref-spellcheck" type="checkbox" /> 拼写检查</label>
         <label class="check"><input id="pref-auto-save" type="checkbox" /> 自动保存（停止输入 2 秒后）</label>
         <label class="check"><input id="pref-restore-session" type="checkbox" /> 启动时重新打开上次的文件</label>
+        <label class="check"><input id="pref-check-updates" type="checkbox" /> 自动检查新版本（每天一次）</label>
         <div class="actions"><button type="button" id="prefs-close" class="primary">完成</button></div>
       </form>
     </div>
@@ -78,6 +80,7 @@
         <div id="palette-list"></div>
       </div>
     </div>
+    <div id="toast" hidden></div>
     <style id="custom-theme"></style>
     <script type="module" src="./main.ts"></script>
   </body>

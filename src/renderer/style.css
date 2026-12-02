@@ -184,3 +184,32 @@ html[data-image-align='center'] .milkdown p:has(> .milkdown-image-inline:only-ch
 .palette-tag { flex: none; font-size: 11px; color: var(--chrome-muted); }
 .palette-row.selected .palette-tag { color: rgba(255, 255, 255, 0.8); }
 .palette-empty { padding: 12px 14px; color: var(--chrome-muted); }
+
+/* 图片放大查看 */
+#lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, 0.86); overflow: hidden; }
+#lightbox img { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; cursor: grab; user-select: none; }
+#lightbox img.dragging { cursor: grabbing; }
+#lightbox .lightbox-bar {
+  position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
+  padding: 4px 8px; border-radius: 8px; background: rgba(30, 30, 30, 0.85); color: #eee; font-size: 13px; user-select: none;
+}
+#lightbox .lightbox-bar span { min-width: 48px; text-align: center; }
+#lightbox .lightbox-bar button { border: 0; background: transparent; color: #eee; font: inherit; padding: 3px 9px; border-radius: 5px; cursor: pointer; }
+#lightbox .lightbox-bar button:hover { background: rgba(255, 255, 255, 0.15); }
+body.readonly #app img { cursor: zoom-in; }
+body.readonly #app .milkdown .ProseMirror { caret-color: transparent; }
+
+/* 提示块（> [!NOTE] 等） */
+#app .milkdown blockquote.callout { --callout: #0969da; border-left: 4px solid var(--callout); background: color-mix(in srgb, var(--callout) 6%, transparent); border-radius: 0 6px 6px 0; }
+#app .milkdown blockquote.callout-tip { --callout: #1a7f37; }
+#app .milkdown blockquote.callout-important { --callout: #8250df; }
+#app .milkdown blockquote.callout-warning { --callout: #9a6700; }
+#app .milkdown blockquote.callout-caution { --callout: #cf222e; }
+#app .milkdown .callout-marker { color: var(--callout); font-weight: 600; font-size: 0.85em; letter-spacing: 0.02em; }
+
+/* 提示条 */
+#toast {
+  position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%); z-index: 150; display: flex; align-items: center; gap: 12px;
+  padding: 7px 10px 7px 14px; border-radius: 8px; background: #333; color: #f2f2f2; font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+#toast button { border: 0; background: transparent; color: #7cb7ff; font: inherit; font-weight: 600; cursor: pointer; padding: 2px 4px; }

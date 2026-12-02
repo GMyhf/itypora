@@ -1,8 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItemConstructorOptions, nativeTheme, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, MenuItemConstructorOptions, nativeTheme, screen, session, shell } from 'electron'
 import { promises as fs, watch, FSWatcher } from 'fs'
 import { randomUUID } from 'crypto'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { writeFileAtomic } from './atomic'
+import { renderDocxBuiltin } from './docx'
+import { renderWechat } from './wechat'
+import { checkForUpdates, scheduleUpdateCheck } from './updater'
 import { renderBody, renderDocx, renderHtml, renderPdf } from './export'
 import { splitSlides } from './slides'
 import { assetsDirName, docBaseUrl, findTempImages, relativeAssetRef } from './paths'
@@ -29,6 +33,8 @@ interface Doc {
   init: DocInit | null
   closing: boolean
   askingExternal: boolean
+  /** 正在处理关闭（保存或询问中），期间重复的关闭请求忽略 */
+  closePending: boolean
   pendingSave: ((ok: boolean) => void) | null
 }
 
@@ -77,7 +83,7 @@ function isBlank(doc: Doc) {
 
 async function writeRecovery(doc: Doc, content: string) {
   await fs.mkdir(recoveryDir(), { recursive: true })
-  await fs.writeFile(path.join(recoveryDir(), `${doc.recoveryId}.md`), content, 'utf8')
+  await writeFileAtomic(path.join(recoveryDir(), `${doc.recoveryId}.md`), content)
 }
 
 const removeRecovery = (doc: Doc) =>
@@ -183,12 +189,25 @@ async function confirmDiscard(doc: Doc): Promise<boolean> {
   })
   if (r.response === 2) return false
   if (r.response === 1) return true
-  return new Promise<boolean>((resolve) => {
-    doc.pendingSave = resolve
-    send(doc, 'file:request-save', false)
-  })
+  return requestSave(doc, false, false)
 }
 
+/** 让渲染进程保存当前内容。timeout 毫秒内没有结果按失败处理（渲染进程卡死时不至于一直等） */
+function requestSave(doc: Doc, saveAs: boolean, silent: boolean, timeout = 0): Promise<boolean> {
+  if (doc.win.isDestroyed() || doc.win.webContents.isCrashed()) return Promise.resolve(false)
+  doc.pendingSave?.(false)
+  return new Promise<boolean>((resolve) => {
+    let timer: NodeJS.Timeout | undefined
+    const done = (ok: boolean) => {
+      clearTimeout(timer)
+      if (doc.pendingSave === done) doc.pendingSave = null
+      resolve(ok)
+    }
+    doc.pendingSave = done
+    if (timeout) timer = setTimeout(() => done(false), timeout)
+    send(doc, 'file:request-save', saveAs, silent)
+  })
+}
 async function openPathInto(doc: Doc, file: string) {
   if (doc.path === file) return
   if (!(await confirmDiscard(doc))) return
@@ -257,25 +276,26 @@ async function migrateImages(content: string, doc: Doc, oldPath: string | null):
   return content
 }
 
-async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boolean): Promise<boolean> {
+/** 保存成功时返回实际写入的内容（图片迁移可能改写了引用），失败或取消返回 null */
+async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boolean): Promise<string | null> {
   const oldPath = doc.path
   if (!doc.path || saveAs) {
-    if (silent && !doc.path) return false
+    if (silent && !doc.path) return null
     const r = await dialog.showSaveDialog(doc.win, {
       defaultPath: doc.path ?? path.join(doc.folder ?? app.getPath('documents'), '未命名.md'),
       filters: [{ name: 'Markdown', extensions: ['md'] }],
     })
-    if (r.canceled || !r.filePath) return false
+    if (r.canceled || !r.filePath) return null
     doc.path = r.filePath
     if (!doc.folder || !isUnder(doc.path, doc.folder)) doc.folder = path.dirname(doc.path)
   }
   try {
     content = await migrateImages(content, doc, oldPath)
-    await fs.writeFile(doc.path, content, 'utf8')
+    await writeFileAtomic(doc.path, content)
   } catch (err) {
     doc.path = oldPath
     dialog.showErrorBox('保存失败', String(err))
-    return false
+    return null
   }
   doc.lastContent = content
   doc.dirty = false
@@ -285,7 +305,7 @@ async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boole
   app.addRecentDocument(doc.path)
   addRecent(doc.path)
   send(doc, 'doc:path', { path: doc.path, baseUrl: docBaseUrl(doc.path), folder: doc.folder })
-  return true
+  return content
 }
 
 // ---------- IPC ----------
@@ -304,12 +324,12 @@ ipcMain.handle('app:ready', async (e) => {
 
 ipcMain.handle('file:save', async (e, content: string, saveAs: boolean, silent: boolean) => {
   const doc = docOf(e)
-  if (!doc) return false
-  const ok = await saveDoc(doc, content, saveAs, silent)
-  doc.pendingSave?.(ok)
-  doc.pendingSave = null
-  return ok
+  if (!doc) return null
+  return saveDoc(doc, content, saveAs, silent)
 })
+
+// 渲染进程处理完 file:request-save 后回报：ok 表示内容已全部落盘
+ipcMain.on('file:save-done', (e, ok: boolean) => docOf(e)?.pendingSave?.(ok))
 
 ipcMain.on('doc:dirty', (e, dirty: boolean) => {
   const doc = docOf(e)
@@ -427,6 +447,8 @@ ipcMain.handle('tree:menu', (e, file: string, isDir: boolean) => {
       { type: 'separator' },
       { label: '在 Finder 中显示', click: () => { shell.showItemInFolder(file); resolve(null) } },
     ]
+    const last = fileOps.at(-1)
+    if (last) template.push({ type: 'separator' }, item(`撤销${last.label}`, 'undo'))
     Menu.buildFromTemplate(template).popup({
       window: doc?.win,
       // 菜单关闭的回调可能先于 click 触发，稍后再兜底
@@ -435,58 +457,162 @@ ipcMain.handle('tree:menu', (e, file: string, isDir: boolean) => {
   })
 })
 
+// ---------- 侧边栏文件操作（可撤销） ----------
+
+interface FileOp {
+  label: string
+  undo: () => Promise<void>
+  /** 丢弃这条记录时清理（如删除备份） */
+  drop?: () => void
+}
+
+const fileOps: FileOp[] = []
+const undoBackupDir = () => path.join(app.getPath('userData'), 'undo-backup')
+const exists = (p: string) => fs.access(p).then(() => true, () => false)
+
+function pushFileOp(op: FileOp) {
+  fileOps.push(op)
+  while (fileOps.length > 20) fileOps.shift()!.drop?.()
+}
+
+/** 文件或文件夹改名后，打开着的相关文档跟着改路径 */
+function retargetDocs(from: string, to: string) {
+  for (const d of docs.values()) {
+    if (!d.path || (d.path !== from && !isUnder(d.path, from))) continue
+    removeRecent(d.path)
+    d.path = to + d.path.slice(from.length)
+    if (d.folder && (d.folder === from || isUnder(d.folder, from))) d.folder = to + d.folder.slice(from.length)
+    startWatch(d)
+    updateTitle(d)
+    send(d, 'doc:path', { path: d.path, baseUrl: docBaseUrl(d.path), folder: d.folder })
+  }
+}
+
+/** 文件被删：打开着的文档保留内容，变成未命名文档，避免丢字 */
+function detachDocs(file: string) {
+  for (const d of docs.values()) {
+    if (!d.path || (d.path !== file && !isUnder(d.path, file))) continue
+    unwatch(d)
+    d.path = null
+    d.dirty = true
+    updateTitle(d)
+    send(d, 'doc:path', { path: null, baseUrl: null, folder: d.folder })
+  }
+}
+
+/** 文件夹大小（超过 limit 就提前返回），用来决定删除前要不要做备份 */
+async function sizeWithin(p: string, limit: number): Promise<boolean> {
+  let total = 0
+  const visit = async (q: string): Promise<boolean> => {
+    const st = await fs.lstat(q)
+    total += st.size
+    if (total > limit) return false
+    if (!st.isDirectory()) return true
+    for (const name of await fs.readdir(q)) if (!(await visit(path.join(q, name)))) return false
+    return true
+  }
+  return visit(p).catch(() => false)
+}
+
+function notifyFilesChanged() {
+  for (const d of docs.values()) send(d, 'cmd', 'refresh-files')
+}
+
 ipcMain.handle('fs:create', async (_e, dir: string, name: string) => {
   const clean = path.basename(name.trim())
   if (!clean) return null
   const file = path.join(dir, path.extname(clean) ? clean : `${clean}.md`)
   try {
     await fs.writeFile(file, '', { flag: 'wx' })
-    return file
   } catch (err) {
     dialog.showErrorBox('无法创建文件', String(err))
     return null
   }
+  pushFileOp({
+    label: `新建“${path.basename(file)}”`,
+    undo: async () => {
+      // 还是空文件就直接删掉；写过内容的移到废纸篓，留条后路
+      if ((await fs.stat(file)).size === 0) await fs.unlink(file)
+      else await shell.trashItem(file)
+      detachDocs(file)
+    },
+  })
+  return file
 })
 
-ipcMain.handle('fs:rename', async (e, file: string, name: string) => {
+ipcMain.handle('fs:rename', async (_e, file: string, name: string) => {
   const clean = path.basename(name.trim())
   if (!clean) return null
   const stat = await fs.stat(file).catch(() => null)
   const finalName = stat?.isDirectory() || path.extname(clean) ? clean : `${clean}.md`
   const target = path.join(path.dirname(file), finalName)
-  try {
-    await fs.access(target)
+  if (await exists(target)) {
     dialog.showErrorBox('无法重命名', '同名文件已存在。')
     return null
-  } catch {
-    // 目标不存在，可以继续
   }
   await fs.rename(file, target)
-  removeRecent(file)
-  for (const d of docs.values()) {
-    if (d.path === file) {
-      d.path = target
-      startWatch(d)
-      updateTitle(d)
-      send(d, 'doc:path', { path: target, baseUrl: docBaseUrl(target), folder: d.folder })
-    }
-  }
+  retargetDocs(file, target)
+  pushFileOp({
+    label: `重命名“${path.basename(file)}”`,
+    undo: async () => {
+      if (await exists(file)) throw new Error(`“${path.basename(file)}”已存在`)
+      await fs.rename(target, file)
+      retargetDocs(target, file)
+    },
+  })
   return target
 })
 
 ipcMain.handle('fs:trash', async (_e, file: string) => {
-  await shell.trashItem(file)
-  for (const d of docs.values()) {
-    if (d.path === file) {
-      // 文件没了，但编辑器里的内容保留为未命名文档，避免丢字
-      unwatch(d)
-      d.path = null
-      d.dirty = true
-      updateTitle(d)
-      send(d, 'doc:path', { path: null, baseUrl: null, folder: d.folder })
+  // 先在应用数据目录留一份备份（废纸篓没有“放回原处”的接口），撤销时从备份拷回
+  let backup: string | null = null
+  if (await sizeWithin(file, 200 * 1024 * 1024)) {
+    backup = path.join(undoBackupDir(), randomUUID(), path.basename(file))
+    try {
+      await fs.cp(file, backup, { recursive: true })
+    } catch {
+      backup = null
     }
   }
+  const dropBackup = () => void (backup && fs.rm(path.dirname(backup), { recursive: true, force: true }).catch(() => {}))
+  try {
+    await shell.trashItem(file)
+  } catch (err) {
+    dropBackup()
+    throw err
+  }
+  detachDocs(file)
+  if (!backup) return
+  pushFileOp({
+    label: `删除“${path.basename(file)}”`,
+    undo: async () => {
+      if (await exists(file)) throw new Error(`“${path.basename(file)}”已存在`)
+      await fs.cp(backup!, file, { recursive: true })
+      dropBackup()
+    },
+    drop: dropBackup,
+  })
 })
+
+ipcMain.handle('fs:undo-label', () => fileOps.at(-1)?.label ?? null)
+
+/** 撤销最近一次文件操作，返回它的描述；没有可撤销的返回 null */
+async function undoFileOp(win?: BrowserWindow): Promise<string | null> {
+  const op = fileOps.pop()
+  if (!op) return null
+  try {
+    await op.undo()
+  } catch (err) {
+    const msg = `无法撤销${op.label}：${(err as Error).message}`
+    if (win) dialog.showMessageBox(win, { type: 'warning', message: msg })
+    else dialog.showErrorBox('撤销失败', msg)
+    return null
+  }
+  notifyFilesChanged()
+  return op.label
+}
+
+ipcMain.handle('fs:undo', (e) => undoFileOp(docOf(e)?.win))
 
 async function storeImage(doc: Doc, bytes: Uint8Array, ext: string): Promise<string> {
   const clean = ext.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png'
@@ -546,7 +672,10 @@ ipcMain.handle('export:doc', async (e, kind: 'html' | 'pdf' | 'docx', markdown: 
   try {
     const s = getSettings()
     if (kind === 'html') await fs.writeFile(r.filePath, await renderHtml(markdown, base, baseDir, { imageAlign: s.imageAlign, diagrams }), 'utf8')
-    else if (kind === 'docx') await renderDocx(markdown, baseDir, r.filePath)
+    else if (kind === 'docx') {
+      if (s.docxEngine === 'pandoc') await renderDocx(markdown, baseDir, r.filePath)
+      else await renderDocxBuiltin(markdown, baseDir, r.filePath, diagrams)
+    }
     else {
       const pdf = await renderPdf(markdown, base, baseDir, {
         header: s.pdfHeader,
@@ -563,6 +692,19 @@ ipcMain.handle('export:doc', async (e, kind: 'html' | 'pdf' | 'docx', markdown: 
   }
   shell.showItemInFolder(r.filePath)
   return true
+})
+
+ipcMain.handle('copy:wechat', async (e, markdown: string, diagrams: Record<string, string> = {}) => {
+  const doc = docOf(e)
+  if (!doc) return null
+  try {
+    const r = await renderWechat(markdown, doc.path ? path.dirname(doc.path) : undefined, diagrams)
+    await clipboard.write([new ClipboardItem({ 'text/html': r.html, 'text/plain': markdown })])
+    return { localImages: r.localImages }
+  } catch (err) {
+    dialog.showErrorBox('复制失败', String(err))
+    return null
+  }
 })
 
 // ---------- 演示模式 ----------
@@ -639,6 +781,7 @@ async function buildMenu() {
             label: app.name,
             submenu: [
               { role: 'about', label: '关于 iTypora' },
+              { label: '检查更新…', click: () => checkForUpdates(true, appVersion, BrowserWindow.getFocusedWindow()) },
               { type: 'separator' },
               item('偏好设置…', 'CmdOrCtrl+,', 'preferences'),
               { type: 'separator' },
@@ -706,11 +849,13 @@ async function buildMenu() {
         item('查找并替换…', 'Alt+CmdOrCtrl+F', 'replace'),
         item('查找下一个', 'CmdOrCtrl+G', 'find-next'),
         item('查找上一个', 'Shift+CmdOrCtrl+G', 'find-prev'),
+        item('复制为公众号格式', 'Alt+Shift+CmdOrCtrl+C', 'copy-wechat'),
         { type: 'separator' },
         item('插入图片…', 'Ctrl+CmdOrCtrl+I', 'insert-image'),
         item('上传所有本地图片', undefined, 'upload-images'),
         { type: 'separator' },
         item('在文件夹中搜索…', 'Shift+CmdOrCtrl+F', 'search-folder'),
+        { label: '撤销文件操作', click: () => undoFileOp(focusedDoc()?.win) },
       ],
     },
     {
@@ -720,6 +865,18 @@ async function buildMenu() {
         item('正文', 'CmdOrCtrl+0', 'paragraph'),
         { type: 'separator' },
         item('引用', 'Alt+CmdOrCtrl+Q', 'blockquote'),
+        {
+          label: '提示块',
+          submenu: (
+            [
+              ['说明 (NOTE)', 'note'],
+              ['提示 (TIP)', 'tip'],
+              ['重要 (IMPORTANT)', 'important'],
+              ['警告 (WARNING)', 'warning'],
+              ['注意 (CAUTION)', 'caution'],
+            ] as const
+          ).map(([label, type]) => item(label, undefined, 'callout', type)),
+        },
         item('有序列表', 'Alt+CmdOrCtrl+O', 'ordered-list'),
         item('无序列表', 'Alt+CmdOrCtrl+U', 'bullet-list'),
         { type: 'separator' },
@@ -747,6 +904,7 @@ async function buildMenu() {
         item('搜索', 'Ctrl+CmdOrCtrl+3', 'sidebar-search'),
         { type: 'separator' },
         item('源码模式', 'CmdOrCtrl+/', 'toggle-source'),
+        item('只读模式', 'Alt+CmdOrCtrl+R', 'toggle-readonly'),
         item('专注模式', 'F8', 'toggle-focus'),
         item('打字机模式', 'F9', 'toggle-typewriter'),
         item('演示（幻灯片）', 'F5', 'present'),
@@ -827,6 +985,7 @@ async function createWindow(init?: DocInit): Promise<Doc> {
     init: init ?? null,
     closing: false,
     askingExternal: false,
+    closePending: false,
     pendingSave: null,
   }
   const id = win.webContents.id
@@ -853,6 +1012,10 @@ async function createWindow(init?: DocInit): Promise<Doc> {
         { label: '添加到词典', click: () => win.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) },
         { type: 'separator' },
       )
+    }
+    if (p.mediaType === 'image' && p.srcURL) {
+      items.push({ label: '查看大图', click: () => send(doc, 'cmd', 'view-image', p.srcURL) })
+      if (!p.srcURL.startsWith('file:')) items.push({ type: 'separator' })
     }
     if (p.mediaType === 'image' && p.srcURL.startsWith('file:')) {
       items.push({
@@ -889,11 +1052,16 @@ async function createWindow(init?: DocInit): Promise<Doc> {
   win.on('close', (e) => {
     if (doc.closing || !doc.dirty) return
     e.preventDefault()
-    confirmDiscard(doc).then((ok) => {
+    if (doc.closePending) return
+    doc.closePending = true
+    closeGuard(doc).then((ok) => {
+      doc.closePending = false
       if (ok) {
         doc.closing = true
         win.close()
-      }
+        // 关闭被拦下时退出也被取消了，处理完后继续退出
+        if (quitting) app.quit()
+      } else quitting = sessionFlushed = false // 用户取消，退出作罢
     })
   })
   win.on('closed', () => {
@@ -906,6 +1074,30 @@ async function createWindow(init?: DocInit): Promise<Doc> {
   updateTitle(doc)
   await win.loadFile(path.join(__dirname, '../renderer/index.html'))
   return doc
+}
+
+// ---------- 关闭 / 退出 ----------
+
+let quitting = false
+
+/**
+ * 关闭窗口前处理未保存的内容。开启自动保存且文件已有路径时直接静默保存（最多等 3 秒），
+ * 不打扰用户；保存失败或未命名文档才弹出“是否保存”。
+ */
+async function closeGuard(doc: Doc): Promise<boolean> {
+  if (doc.path && getSettings().autoSave && (await requestSave(doc, false, true, 3000))) return true
+  if (doc.win.isDestroyed()) return true
+  if (doc.win.webContents.isCrashed()) {
+    const r = await dialog.showMessageBox(doc.win, {
+      type: 'warning',
+      message: '编辑器已崩溃，未保存的内容无法取回',
+      buttons: ['关闭窗口', '取消'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    return r.response === 0
+  }
+  return confirmDiscard(doc)
 }
 
 // ---------- 启动 ----------
@@ -975,6 +1167,7 @@ app.whenReady().then(async () => {
   applySpellcheck(s.spellcheck)
   buildMenu()
   cleanOldTmpImages()
+  fs.rm(undoBackupDir(), { recursive: true, force: true }).catch(() => {}) // 上次会话的撤销备份
   appReady = true
 
   const restored = await restoreRecovered()
@@ -987,15 +1180,29 @@ app.whenReady().then(async () => {
     }
   }
   if (!restored && !docs.size) await createWindow()
+  scheduleUpdateCheck(appVersion)
 
   app.on('activate', () => {
     if (!BrowserWindow.getAllWindows().length) createWindow()
   })
 })
 
-app.on('before-quit', () => {
-  setSessionFiles([...docs.values()].map((d) => d.path).filter((p): p is string => !!p))
-  flushSession()
+let sessionFlushed = false
+
+app.on('before-quit', (e) => {
+  // 有窗口要先保存时退出会被打断再继续，只在第一次记录会话（那时窗口都还在）
+  if (!quitting) {
+    quitting = true
+    setSessionFiles([...docs.values()].map((d) => d.path).filter((p): p is string => !!p))
+  }
+  // 会话是异步原子写入，Electron 退出时不会等它；先拦下退出，写完再继续
+  if (!sessionFlushed) {
+    e.preventDefault()
+    flushSession().finally(() => {
+      sessionFlushed = true
+      app.quit()
+    })
+  }
 })
 
 app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())

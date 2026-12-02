@@ -6,10 +6,11 @@ import MarkdownIt from 'markdown-it'
 import os from 'os'
 import path from 'path'
 import { pathToFileURL } from 'url'
+import { CALLOUT_LABELS, calloutMarker } from './callout'
 
-const md = new MarkdownIt({ html: true, linkify: true, typographer: false })
+export const md = new MarkdownIt({ html: true, linkify: true, typographer: false })
 
-const mathHtml = (tex: string, displayMode: boolean) =>
+export const mathHtml = (tex: string, displayMode: boolean) =>
   katex.renderToString(tex, { displayMode, throwOnError: false, output: 'htmlAndMathml' })
 
 // 块级公式：独占行的 $$ ... $$（可多行，也可单行 $$ x $$）
@@ -66,6 +67,25 @@ md.inline.ruler.before('escape', 'math_inline', (state, silent) => {
 })
 md.renderer.rules.math_inline = (tokens, i) => mathHtml(tokens[i].content, false)
 
+// GitHub 风格提示块：> [!NOTE] 开头的引用块加上类名和标题（在行内解析之前去掉标记）
+md.core.ruler.before('inline', 'callout', (state) => {
+  const t = state.tokens
+  for (let i = 0; i + 2 < t.length; i++) {
+    if (t[i].type !== 'blockquote_open' || t[i + 1].type !== 'paragraph_open' || t[i + 2].type !== 'inline') continue
+    const mark = calloutMarker(t[i + 2].content)
+    if (!mark || !/^[ \t]*(\n|$)/.test(t[i + 2].content.slice(mark.length))) continue
+    t[i].attrJoin('class', `callout callout-${mark.type}`)
+    t[i].meta = { ...t[i].meta, callout: mark.type }
+    const title = new state.Token('html_block', '', 0)
+    title.content = `<p class="callout-title">${CALLOUT_LABELS[mark.type]}</p>\n`
+    const rest = t[i + 2].content.slice(mark.length).replace(/^[ \t]*\n?/, '')
+    if (rest) {
+      t[i + 2].content = rest
+      t.splice(i + 1, 0, title)
+    } else t.splice(i + 1, 3, title) // 标记单独成段：整段换成标题
+  }
+})
+
 // mermaid 代码块：用渲染进程预先画好的 SVG 替换（env.diagrams：代码 -> SVG）
 const defaultFence = md.renderer.rules.fence!
 md.renderer.rules.fence = (tokens, i, options, env, self) => {
@@ -82,14 +102,17 @@ code{background:#f3f4f6;padding:.15em .35em;border-radius:4px;font-family:Menlo,
 pre{background:#f6f8fa;padding:14px 16px;border-radius:6px;overflow:auto}pre code{background:none;padding:0}
 blockquote{margin:0;padding:0 1em;color:#57606a;border-left:4px solid #d0d7de}
 table{border-collapse:collapse}th,td{border:1px solid #d0d7de;padding:6px 13px}
-img{max-width:100%}.mermaid{text-align:center;margin:1em 0;break-inside:avoid}.mermaid svg{max-width:100%;height:auto}.img-center img{display:block;margin:0 auto}.img-center p:has(>img:only-child){text-align:center}hr{border:0;border-top:1px solid #d0d7de}
+img{max-width:100%}
+.callout{color:inherit;border-left-width:4px;padding:.2em 1em}.callout-title{font-weight:600;margin:.4em 0}
+.callout-note{border-color:#0969da}.callout-note .callout-title{color:#0969da}.callout-tip{border-color:#1a7f37}.callout-tip .callout-title{color:#1a7f37}.callout-important{border-color:#8250df}.callout-important .callout-title{color:#8250df}.callout-warning{border-color:#9a6700}.callout-warning .callout-title{color:#9a6700}.callout-caution{border-color:#cf222e}.callout-caution .callout-title{color:#cf222e}
+.mermaid{text-align:center;margin:1em 0;break-inside:avoid}.mermaid svg{max-width:100%;height:auto}.img-center img{display:block;margin:0 auto}.img-center p:has(>img:only-child){text-align:center}hr{border:0;border-top:1px solid #d0d7de}
 @media print{body{margin:0;max-width:none}}
 `
 
 let katexCss: string | null = null
 
 /** KaTeX 样式，字体内联成 data URI，使导出的 HTML 单文件可独立打开 */
-async function loadKatexCss(): Promise<string> {
+export async function loadKatexCss(): Promise<string> {
   if (katexCss !== null) return katexCss
   const cssPath = require.resolve('katex/dist/katex.min.css')
   const raw = await fs.readFile(cssPath, 'utf8')
@@ -224,7 +247,7 @@ export async function renderPdf(markdown: string, title: string, baseDir: string
   }
 }
 
-/** 用 pandoc 导出 Word（公式转为原生 Word 公式）。macOS 图形界面应用的 PATH 不含 Homebrew，需补上。 */
+/** 用 pandoc 导出 Word（公式转为原生 Word 公式，可选；默认用 docx.ts 的内置导出）。macOS 图形界面应用的 PATH 不含 Homebrew，需补上。 */
 export function renderDocx(markdown: string, baseDir: string | undefined, outFile: string): Promise<void> {
   const env = { ...process.env, PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin` }
   const args = ['-f', 'markdown+tex_math_dollars+tex_math_single_backslash+pipe_tables', '-t', 'docx', '-o', outFile]
@@ -234,7 +257,7 @@ export function renderDocx(markdown: string, baseDir: string | undefined, outFil
       if (!err) return resolve()
       reject(
         (err as NodeJS.ErrnoException).code === 'ENOENT'
-          ? new Error('未找到 pandoc。导出 Word 依赖 pandoc，请先安装：brew install pandoc')
+          ? new Error('未找到 pandoc。请先安装（brew install pandoc），或在 偏好设置 中把 Word 导出方式改为“内置”。')
           : new Error(stderr || err.message),
       )
     })

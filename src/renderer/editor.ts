@@ -19,7 +19,9 @@ import type { EditorView } from '@milkdown/kit/prose/view'
 import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import { codeBlockConfig } from '@milkdown/kit/component/code-block'
 import { renderMermaid } from './mermaid'
-import { findPlugin, focusPlugin, imagePastePlugin } from './plugins'
+import { calloutPlugin, findPlugin, focusPlugin, imagePastePlugin } from './plugins'
+import { CalloutType, unescapeCallouts } from '../main/callout'
+import { TextSelection } from '@milkdown/kit/prose/state'
 
 export interface EditorHooks {
   /** 内容有变化（用户编辑，不含程序性载入） */
@@ -54,6 +56,7 @@ export class Editor {
   /** 相对图片路径的解析基准（当前文档所在目录的 file URL） */
   baseUrl: string | null = null
   private queue: Promise<unknown> = Promise.resolve()
+  private _readonly = false
 
   constructor(
     private root: string,
@@ -107,12 +110,14 @@ export class Editor {
         })
         .use(findPlugin)
         .use(focusPlugin)
+        .use(calloutPlugin)
         .use(imagePastePlugin((f) => this.hooks.upload(f), (src) => this.insertImage(src)))
       crepe.on((l) => {
         l.markdownUpdated(() => this.ready && this.hooks.onChange())
         l.selectionUpdated(() => this.ready && this.hooks.onSelection())
       })
       await crepe.create()
+      crepe.setReadonly(this._readonly)
       this.crepe = crepe
       this.ready = true
     }
@@ -120,8 +125,18 @@ export class Editor {
     return this.queue as Promise<void>
   }
 
+  get readonly() {
+    return this._readonly
+  }
+
+  /** 只读模式：可以阅读、选择、复制、查找，不能修改 */
+  setReadonly(on: boolean) {
+    this._readonly = on
+    this.crepe?.setReadonly(on)
+  }
+
   markdown(): string {
-    return this.crepe?.getMarkdown() ?? ''
+    return unescapeCallouts(this.crepe?.getMarkdown() ?? '')
   }
 
   get view(): EditorView | null {
@@ -158,6 +173,7 @@ export class Editor {
         return u
       }
     }
+    if (this._readonly) return false
     const target = norm(fromUrl)
     let tr = view.state.tr
     let n = 0
@@ -172,11 +188,45 @@ export class Editor {
   }
 
   insertImage(src: string) {
+    if (this._readonly) return
     this.crepe?.editor.action((ctx) => ctx.get(commandsCtx).call(insertImageCommand.key, { src, alt: '' }))
+  }
+
+  /** 在当前段落之后插入提示块（当前段落为空时直接替换它），光标放进正文 */
+  insertCallout(type: CalloutType) {
+    const view = this.view
+    if (!view || this._readonly) return
+    const { schema, selection } = view.state
+    const quote = schema.nodes.blockquote
+    const para = schema.nodes.paragraph
+    if (!quote || !para) return
+    const node = quote.create(null, [para.create(null, schema.text(`[!${type.toUpperCase()}]`)), para.create()])
+    const $from = selection.$from
+    const depth = Math.max(1, $from.depth)
+    const block = $from.node(depth)
+    let tr = view.state.tr
+    let at: number
+    if (block.type === para && !block.content.size) {
+      at = $from.before(depth)
+      tr = tr.replaceWith(at, $from.after(depth), node)
+    } else {
+      at = $from.after(depth)
+      tr = tr.insert(at, node)
+    }
+    // 光标放进第二段：blockquote(+1) 第一段(nodeSize) 第二段内容(+1)
+    const inner = at + 1 + node.firstChild!.nodeSize + 1
+    view.dispatch(tr.setSelection(TextSelection.create(tr.doc, inner)).scrollIntoView())
+    view.focus()
   }
 
   /** 执行菜单命令。返回 false 表示不是编辑器命令。 */
   run(name: string, arg?: unknown): boolean {
+    // 只读时吞掉编辑命令（ProseMirror 命令不检查 editable）
+    if (this._readonly) return name in COMMANDS || name === 'link' || name === 'callout'
+    if (name === 'callout') {
+      this.insertCallout(arg as CalloutType)
+      return true
+    }
     if (name === 'link') {
       this.crepe?.editor.action((ctx) => ctx.get(commandsCtx).call(toggleLinkCommand.key, { href: '' }))
       return true

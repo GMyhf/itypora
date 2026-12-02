@@ -3,6 +3,7 @@ import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet, EditorView } from '@milkdown/kit/prose/view'
 import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import { buildMatcher, findAll, FindOptions, replacementFor } from '../main/textsearch'
+import { calloutMarker } from '../main/callout'
 
 // ---------- 查找替换 ----------
 
@@ -181,9 +182,42 @@ export function imagePastePlugin(upload: (file: File) => Promise<string>, insert
       new Plugin({
         key: new PluginKey('itypora-image-paste'),
         props: {
-          handlePaste: (_v, e) => handle(e.clipboardData?.files, e),
-          handleDrop: (_v, e) => handle((e as DragEvent).dataTransfer?.files, e),
+          handlePaste: (v, e) => v.editable && handle(e.clipboardData?.files, e),
+          // 只读时拦下拖放，避免内容被拖进文档
+          handleDrop: (v, e) => (v.editable ? handle((e as DragEvent).dataTransfer?.files, e) : (e.preventDefault(), true)),
         },
       }),
   )
 }
+
+// ---------- 提示块（> [!NOTE] 等） ----------
+
+function calloutDecorations(doc: PMNode): DecorationSet {
+  const decos: Decoration[] = []
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'blockquote') return true
+    const first = node.firstChild
+    const mark = first?.isTextblock ? calloutMarker(first.textContent) : null
+    if (mark) {
+      decos.push(Decoration.node(pos, pos + node.nodeSize, { class: `callout callout-${mark.type}` }))
+      // 标记文字在第一段开头：blockquote 起点 +1 进入段落，再 +1 到段落内容
+      decos.push(Decoration.inline(pos + 2, pos + 2 + mark.length, { class: 'callout-marker' }))
+    }
+    return true
+  })
+  return DecorationSet.create(doc, decos)
+}
+
+const calloutKey = new PluginKey<DecorationSet>('itypora-callout')
+
+export const calloutPlugin = $prose(
+  () =>
+    new Plugin({
+      key: calloutKey,
+      state: {
+        init: (_c, state) => calloutDecorations(state.doc),
+        apply: (tr, old) => (tr.docChanged ? calloutDecorations(tr.doc) : old),
+      },
+      props: { decorations: (state) => calloutKey.getState(state) },
+    }),
+)

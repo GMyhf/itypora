@@ -7,10 +7,12 @@ import { Editor, extOf } from './editor'
 import { renderAllMermaid } from './mermaid'
 import { extractOutline } from './outline'
 import { finder, viewModes } from './plugins'
+import { Lightbox } from './lightbox'
 import { Palette } from './palette'
 import { Presenter } from './presenter'
 import { Sidebar, SidebarTab } from './sidebar'
 import { countStats } from './stats'
+import { preserveUntouched } from '../main/preserve'
 import type { FindOptions } from '../main/textsearch'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -27,6 +29,9 @@ let currentPath: string | null = null
 let dirty = false
 let revision = 0
 let sourceMode = false
+/** 编辑器载入的源文本（磁盘原文或上次写下的内容），保存时没改动的部分照抄它 */
+let sourceText = ''
+/** 编辑器载入 sourceText 后导出的 Markdown */
 let baseline = ''
 let loadedAt = 0
 
@@ -50,7 +55,15 @@ const editor = new Editor('#app', {
   upload: async (file) => api.saveImage(new Uint8Array(await file.arrayBuffer()), extOf(file)),
 })
 
-const markdown = () => (sourceMode ? source.value : editor.markdown())
+/** 当前文档的 Markdown：没改动的部分保留原文写法（见 preserve.ts） */
+const markdown = () => (sourceMode ? source.value : preserveUntouched(sourceText, baseline, editor.markdown()))
+
+/** 编辑器内容被整体替换后，记下新的源文本与基准 */
+function resetBaseline(text: string) {
+  sourceText = text
+  baseline = editor.markdown()
+  loadedAt = performance.now()
+}
 
 function markChanged() {
   revision++
@@ -80,8 +93,14 @@ async function save(saveAs: boolean, silent = false) {
   if (silent && !dirty) return
   const run = async () => {
     const rev = revision
-    const ok = await api.save(markdown(), saveAs, silent)
-    if (!ok) return
+    const current = sourceMode ? null : editor.markdown()
+    const written = await api.save(markdown(), saveAs, silent)
+    if (written === null) return
+    // 写下的内容成为新的原文，下次保存在它的基础上继续保留未改动的部分
+    if (current !== null) {
+      sourceText = written
+      baseline = current
+    }
     if (rev === revision) dirty = false
     else api.setDirty(true) // 保存期间又有新输入
     if (!dirty) api.setDirty(false)
@@ -104,8 +123,7 @@ async function load(info: FileInfo) {
   currentPath = info.path
   editor.baseUrl = info.baseUrl
   await editor.load(info.content)
-  baseline = editor.markdown()
-  loadedAt = performance.now()
+  resetBaseline(info.content)
   revision++
   dirty = !!info.dirty
   api.setDirty(dirty)
@@ -186,6 +204,26 @@ function updateStats() {
   $('stats').textContent = `${selected ? '选中 ' : ''}${s.words} 词 · ${s.chars} 字符${s.minutes ? ` · 约 ${s.minutes} 分钟` : ''}`
 }
 
+// ---------- 提示条 ----------
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+function toast(message: string, action?: { label: string; run: () => void }) {
+  const el = $('toast')
+  el.replaceChildren(message)
+  if (action) {
+    const b = document.createElement('button')
+    b.textContent = action.label
+    b.addEventListener('click', () => {
+      el.hidden = true
+      action.run()
+    })
+    el.append(b)
+  }
+  el.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (el.hidden = true), action ? 8000 : 3000)
+}
+
 // ---------- 侧边栏 ----------
 
 const sidebarEl = $('sidebar')
@@ -198,6 +236,7 @@ const sidebar = new Sidebar(
       dom?.scrollIntoView({ block: 'start', behavior: 'smooth' })
     },
     askName,
+    toast,
     currentPath: () => currentPath,
     openHit: (file, query) => {
       if (file === currentPath) return openFind(false, query)
@@ -248,18 +287,18 @@ function setSourceMode(on: boolean, reload = true) {
     sourceOriginal = source.value
     source.hidden = false
     scroller.hidden = true
-    $('mode-badge').textContent = '源码模式'
     sourceMode = true
+    updateBadge()
     source.focus()
   } else {
     sourceMode = false
     source.hidden = true
     scroller.hidden = false
-    $('mode-badge').textContent = ''
+    updateBadge()
     if (reload && source.value !== sourceOriginal) {
-      editor.load(source.value).then(() => {
-        baseline = editor.markdown()
-        loadedAt = performance.now()
+      const text = source.value
+      editor.load(text).then(() => {
+        resetBaseline(text)
         refreshDerived()
         editor.focus()
       })
@@ -268,6 +307,40 @@ function setSourceMode(on: boolean, reload = true) {
   updateStats()
 }
 let sourceOriginal = ''
+
+function updateBadge() {
+  $('mode-badge').textContent = [sourceMode && '源码模式', editor.readonly && '只读'].filter(Boolean).join(' · ')
+}
+
+// ---------- 只读模式 ----------
+
+function setReadonly(on: boolean) {
+  editor.setReadonly(on)
+  source.readOnly = on
+  document.body.classList.toggle('readonly', on)
+  if (on) findBar.classList.remove('with-replace')
+  updateBadge()
+}
+
+// ---------- 图片放大 ----------
+
+const lightbox = new Lightbox()
+const viewImage = (src: string) => lightbox.open(src, () => (sourceMode ? source.focus() : editor.focus()))
+// 双击图片放大；只读时单击即可
+/** 点中的图片：Crepe 的图片块外面套了一层容器（含缩放手柄），点到容器也算 */
+const imageAt = (target: EventTarget | null) => {
+  const el = target as HTMLElement | null
+  return el?.closest?.('img') ?? el?.closest?.('.image-wrapper, .milkdown-image-block, .milkdown-image-inline')?.querySelector('img') ?? null
+}
+$('app').addEventListener('dblclick', (e) => {
+  const img = imageAt(e.target)
+  if (img?.src) viewImage(img.src)
+})
+$('app').addEventListener('click', (e) => {
+  if (!editor.readonly) return
+  const img = imageAt(e.target)
+  if (img?.src) viewImage(img.src)
+})
 
 source.addEventListener('input', () => markChanged())
 source.addEventListener('select', updateStats)
@@ -303,6 +376,7 @@ for (const [id, key] of OPT_BUTTONS) {
 
 function openFind(withReplace: boolean, query?: string) {
   if (sourceMode) setSourceMode(false)
+  if (editor.readonly) withReplace = false
   findBar.hidden = false
   findBar.classList.toggle('with-replace', withReplace)
   const sel = editor.selectedText()
@@ -361,13 +435,13 @@ $('find-close').addEventListener('click', () => {
 })
 $('replace-one').addEventListener('click', () => {
   const v = editor.view
-  if (!v) return
+  if (!v || editor.readonly) return
   finder.replaceCurrent(v, replaceInput.value)
   updateFindCount()
 })
 $('replace-all').addEventListener('click', () => {
   const v = editor.view
-  if (!v) return
+  if (!v || editor.readonly) return
   const n = finder.replaceAll(v, replaceInput.value)
   updateFindCount()
   if (n) $('find-count').textContent = `已替换 ${n} 处`
@@ -437,6 +511,8 @@ function openPrefs() {
   $<HTMLInputElement>('pref-pdf-pages').checked = settings.pdfPageNumbers
   $<HTMLInputElement>('pref-spellcheck').checked = settings.spellcheck
   $<HTMLInputElement>('pref-restore-session').checked = settings.restoreSession
+  $<HTMLSelectElement>('pref-docx-engine').value = settings.docxEngine
+  $<HTMLInputElement>('pref-check-updates').checked = settings.checkUpdates
   syncUploaderRows()
   modal.hidden = false
   prefsForm.hidden = false
@@ -459,6 +535,8 @@ $('pref-pdf-footer').addEventListener('change', (e) => api.patchSettings({ pdfFo
 $('pref-pdf-pages').addEventListener('change', (e) => api.patchSettings({ pdfPageNumbers: (e.target as HTMLInputElement).checked }))
 $('pref-spellcheck').addEventListener('change', (e) => api.patchSettings({ spellcheck: (e.target as HTMLInputElement).checked }))
 $('pref-restore-session').addEventListener('change', (e) => api.patchSettings({ restoreSession: (e.target as HTMLInputElement).checked }))
+$('pref-docx-engine').addEventListener('change', (e) => api.patchSettings({ docxEngine: (e.target as HTMLSelectElement).value as Settings['docxEngine'] }))
+$('pref-check-updates').addEventListener('change', (e) => api.patchSettings({ checkUpdates: (e.target as HTMLInputElement).checked }))
 prefsForm.addEventListener('submit', (e) => e.preventDefault())
 $('prefs-close').addEventListener('click', closeModal)
 $('pref-theme').addEventListener('change', (e) => api.patchSettings({ theme: (e.target as HTMLSelectElement).value }))
@@ -516,8 +594,9 @@ async function present() {
 
 async function exportDoc(kind: 'html' | 'pdf' | 'docx') {
   const md = markdown()
-  // Word 由 pandoc 转换，保留 mermaid 代码块原样
-  await api.exportDoc(kind, md, kind === 'docx' ? {} : await renderAllMermaid(md))
+  // Word 导出用浅色图表（Word 页面是白底）；pandoc 方式下图表保留为代码块
+  const pandoc = kind === 'docx' && settings.docxEngine === 'pandoc'
+  await api.exportDoc(kind, md, pandoc ? {} : await renderAllMermaid(md))
 }
 
 api.on('cmd', async (name, arg) => {
@@ -565,20 +644,35 @@ api.on('cmd', async (name, arg) => {
       if (!sourceMode && editor.replaceImageSrc(from, to)) markChanged()
       return
     }
+    case 'copy-wechat': {
+      const md = markdown()
+      toast('正在生成…')
+      const r = await api.copyWechat(md, await renderAllMermaid(md))
+      if (r)
+        toast(
+          r.localImages
+            ? `已复制为公众号格式。其中 ${r.localImages} 张本地图片是内嵌的，粘贴后若不显示，请先“上传所有本地图片”到图床`
+            : '已复制为公众号格式，可直接粘贴到公众号编辑器',
+        )
+      return
+    }
+    case 'refresh-files': return void sidebar.refreshFiles()
+    case 'toggle-readonly': return setReadonly(!editor.readonly)
+    case 'view-image': return viewImage(String(arg))
     case 'upload-images': {
+      if (editor.readonly) return
       const md = await api.uploadImages(markdown())
       if (md === null) return
       if (sourceMode) source.value = md
       else {
         await editor.load(md)
-        baseline = editor.markdown()
-        loadedAt = performance.now()
+        resetBaseline(md)
       }
       markChanged()
       return
     }
     case 'insert-image': {
-      if (sourceMode) return
+      if (sourceMode || editor.readonly) return
       const ref = await api.pickImage()
       if (ref) editor.insertImage(ref)
       return
@@ -589,7 +683,14 @@ api.on('cmd', async (name, arg) => {
 })
 
 api.on('file:open', (info) => load(info))
-api.on('file:request-save', (saveAs) => save(saveAs))
+// 主进程要求保存（关闭窗口前等），完成后回报是否已全部落盘
+api.on('file:request-save', async (saveAs, silent) => {
+  try {
+    await save(saveAs, silent)
+  } finally {
+    api.saveDone(!dirty)
+  }
+})
 api.on('settings:changed', (s) => applySettings(s))
 api.on('folder:set', (folder) => {
   setSidebar(true, 'files')

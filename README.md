@@ -5,14 +5,15 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 ## 命令
 - `npm install`
 - `npm start` 构建并启动
-- `npm run dist` 打包 macOS universal dmg（未签名，首次打开右键“打开”）
-- `npm test` 单元测试；`npm run test:smoke -- <临时目录>` Electron 冒烟测试（自动在该目录生成测试文档；需要 xvfb 或真实显示器）
+- `npm run dist` 打包 macOS dmg（未签名，首次打开见下方“打包与分发”），打包后自动检查 KaTeX 字体是否齐全（也可单独运行 `npm run check:fonts`）
+- `npm test` 单元测试；`npm run test:smoke -- <临时目录>` Electron 冒烟测试（`tests/smoke.mjs` 与 `tests/smoke-features.mjs`，自动在该目录生成测试文档；需要 xvfb 或真实显示器）
 
 ## 打包与分发
 - `npm run dist` 在 `release/` 下生成 arm64 的 `.app` 和 dmg（约 106 MB，Electron 框架本身占大头）。终端命令不走系统代理，下载 dmg 工具失败时先 `export HTTPS_PROXY=...`。
 - 未购买 Apple Developer 证书（99 美元/年），应用**未签名、未公证**，决定如下：
   - **只在自己的 Mac 上用**：不需要证书。本机打包的应用没有隔离标记，把 `release/mac-arm64/iTypora.app` 拷到 `/Applications` 即可正常打开。
   - **发给同学或学生**：对方首次打开需右键 → 打开；部分新版 macOS 还要到“系统设置 → 隐私与安全性”点“仍要打开”。人少时把这个步骤告诉对方即可，不必花钱。
+  - **提示“已损坏，无法打开”**：从浏览器下载的安装包带有隔离标记，Apple 芯片和较新的 macOS 会直接这样拦截未公证的应用，而且“隐私与安全性”里**没有**“仍要打开”按钮。应用并没有坏，把它拖进“应用程序”后在终端执行一次 `xattr -cr /Applications/iTypora.app` 即可（提示权限不足时前面加 `sudo`）。升级时拖入新版选择“替换”，设置与会话存在独立目录里，不会丢。
   - **公开发布**时再考虑办证书：加入 Apple Developer Program，创建 Developer ID Application 证书，并在 `build.mac` 里开启 `notarize`，配置 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`。
 
 ## 安装排错
@@ -21,16 +22,19 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - 建议使用 Node LTS（20/22）；过新的 Node 版本可能出现兼容问题。
 
 ## 结构
-- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话与最近文件（`session.ts`）、查找与模糊匹配（`textsearch.ts`，渲染进程也复用）、幻灯片分页（`slides.ts`）
-- `src/renderer/` 渲染进程：编辑器封装 `editor.ts`、ProseMirror 插件 `plugins.ts`（查找/专注/粘贴图片）、快速打开 `palette.ts`、Mermaid `mermaid.ts`、演示 `presenter.ts`、侧边栏、主题
+- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话与最近文件（`session.ts`）、查找与模糊匹配（`textsearch.ts`，渲染进程也复用）、幻灯片分页（`slides.ts`）、原子写入（`atomic.ts`）、最小改动保存（`preserve.ts`，渲染进程使用）、提示块（`callout.ts`，两边共用）、内置 Word 导出（`docx.ts`）、公众号格式（`wechat.ts`）、公式/图表截图（`raster.ts`）、检查更新（`updater.ts`、`version.ts`）
+- `src/renderer/` 渲染进程：编辑器封装 `editor.ts`、ProseMirror 插件 `plugins.ts`（查找/专注/粘贴图片/提示块）、快速打开 `palette.ts`、Mermaid `mermaid.ts`、演示 `presenter.ts`、图片放大 `lightbox.ts`、侧边栏、主题
 - 主题：`themes/themes.css` 覆盖 Crepe CSS 变量；自定义主题放 `~/Library/Application Support/iTypora/themes/*.css`
 
 ## 行为约定
+- 保存采用原子写入（先写临时文件再改名覆盖），写到一半出错时原文件不受影响；设置、会话、恢复文件同样如此
+- 保存时只改动编辑过的部分：编辑器导出 Markdown 会规整写法（`*` 列表变 `-`、表格分隔行、转义、CRLF 等），保存时与载入时的原文比对，没碰过的段落保留原样，避免 git diff 一大片（`src/main/preserve.ts`）
+- 关闭窗口或退出时，已有路径且开启自动保存的文档直接静默保存（最多等 3 秒），未命名或保存失败才询问；退出被“是否保存”打断后会继续退出
 - 图片保存到 `<文档名>.assets/`，Markdown 中用相对路径；未命名文档的图片先放临时目录，首次保存时迁移
 - 已有路径的文档停止输入 2 秒自动保存；未命名文档每 3 秒写恢复文件，崩溃后下次启动提示恢复
 - 导出 HTML/PDF 用 markdown-it + KaTeX 渲染（支持 `$..$`、`\(..\)`、`$$..$$` 公式）；PDF 带书签导航（Typora 的左侧导航），HTML 带左侧目录
 - PDF 页眉页脚可用 `{title}` `{date}` `{page}` `{total}`，用 `|` 分成左/中/右三栏（如 `{title} | | 第 {page} 页`）；页脚里写了 `{page}` 就不再自动追加页码
-- Mermaid：```` ```mermaid ```` 代码块在编辑器中显示图表预览（mermaid 按需加载）；导出 HTML/PDF 时由渲染进程预先画成 SVG 嵌入，Word 导出保留代码块
+- Mermaid：```` ```mermaid ```` 代码块在编辑器中显示图表预览（mermaid 按需加载）；导出 HTML/PDF 时由渲染进程预先画成 SVG 嵌入；Word（内置导出）与公众号复制再截成 PNG，pandoc 方式的 Word 导出保留代码块
 - 演示模式（视图 → 演示，F5）：兼容 Marp 写法，开头 Front Matter 支持 `size: 16:9|4:3`、`paginate`、`header`、`footer`，独占一行且前面是空行的 `---` 分页；没有 `---` 时按一、二级标题分页。←/→、空格、PageUp/PageDown 翻页，单击下一页、右键上一页，Esc 退出；内容超出一页时自动缩小字号，鼠标闲置 2.5 秒隐藏
 - 会话：记住窗口位置大小；启动时没有指定文件就重新打开上次退出时开着的文档（偏好设置可关）；每个文件记住阅读位置。存于 `userData/session.json`，与设置分开
 - 查找：⌘G / ⇧⌘G 查找下一个/上一个；查找栏可切换区分大小写（Aa）、全词（ab|）、正则（.*，替换时支持 `$1`）；按文本块匹配，跨加粗/斜体等行内格式的词也能找到
@@ -38,4 +42,11 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - 文件夹内搜索（⇧⌘F，或侧边栏“搜索”页）：逐行列出命中，点击打开文件并高亮该词；与查找栏共用大小写/全词/正则选项
 - 大纲随滚动高亮当前章节
 - 自动保存开启时，窗口失去焦点（切到其他应用）也会立即保存；状态栏显示最近保存时间
+- 只读模式（视图 → 只读模式，⌥⌘R）：可阅读、选择、复制、查找，不能修改；状态栏显示“只读”
+- 图片放大：双击图片（只读时单击，或右键“查看大图”）全屏查看；滚轮/+/- 缩放，拖动平移，0 适应窗口，Esc 关闭
+- 提示块：GitHub 写法 `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]`，编辑器里按类型着色，导出 HTML/PDF/Word/公众号带标题；段落 → 提示块 可插入。编辑器导出时会把标记转义成 `\[!NOTE]`，保存前自动还原
+- 侧边栏文件操作可撤销：新建、重命名、移到废纸篓后底部出现“撤销”，也可在文件右键菜单或 编辑 → 撤销文件操作。删除前会在应用数据目录留一份备份（超过 200 MB 的不留，不可撤销），撤销时从备份拷回；备份在下次启动时清掉
+- 导出 Word 默认用内置导出（`docx` 库，不需要 pandoc）：公式、Mermaid 图表、SVG/WebP 图片在隐藏窗口里截成 PNG 嵌入，`[TOC]` 生成 Word 目录（打开时 Word 会提示更新域）。偏好设置可改用 pandoc（公式为可编辑的 Word 公式，需 `brew install pandoc`）
+- 复制为公众号格式（编辑 → 复制为公众号格式，⌥⇧⌘C）：生成全内联样式的 HTML 放进剪贴板，直接粘贴到公众号编辑器。公式、图表截成图片；外链改成上标编号并在文末列出“参考链接”；本地图片内嵌为 data URI，若公众号不显示，先“上传所有本地图片”到图床
+- 检查更新：iTypora 菜单 → 检查更新…，查询 GitHub Releases（GMyhf/itypora）上的最新版本，有新版时打开 dmg 下载链接（未签名，不能自动安装）。打包版每天自动检查一次，可在偏好设置关闭
 - 图床：偏好设置里可选 PicGo 应用（默认 `http://127.0.0.1:36677/upload`；PicGo 没运行时会自动启动）或自定义命令（命令末尾追加图片路径，取 stdout 中最后一个 URL，同 Typora）。粘贴/插入的图片始终先存本地；在图片上右键“上传图片到图床”上传单张并替换链接，或用“编辑 → 上传所有本地图片”批量上传

@@ -9,6 +9,8 @@ export interface SidebarHooks {
   openHit(file: string, query: string): void
   askName(title: string, value: string): Promise<string | null>
   currentPath(): string | null
+  /** 底部提示条，可带一个操作按钮 */
+  toast(message: string, action?: { label: string; run: () => void }): void
 }
 
 const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1)
@@ -208,26 +210,47 @@ export class Sidebar {
     }
   }
 
+  /** 文件操作完成后提示，并提供“撤销” */
+  private offerUndo(message: string) {
+    this.hooks.toast(message, {
+      label: '撤销',
+      run: async () => {
+        const label = await window.api.fsUndo()
+        await this.refreshFiles()
+        if (label) this.hooks.toast(`已撤销${label}`)
+      },
+    })
+  }
+
   private async contextMenu(file: string, isDir: boolean) {
     const action = await window.api.treeMenu(file, isDir)
-    if (action === 'create') {
+    if (action === 'undo') {
+      const label = await window.api.fsUndo()
+      await this.refreshFiles()
+      if (label) this.hooks.toast(`已撤销${label}`)
+    } else if (action === 'create') {
       const dir = isDir ? file : dirname(file)
       const name = await this.hooks.askName('新建文件', 'untitled')
       if (!name) return
       const created = await window.api.fsCreate(dir, name)
       if (isDir) this.expanded.add(file)
       await this.refreshFiles()
-      if (created) await window.api.openPath(created)
+      if (created) {
+        this.offerUndo(`已新建“${basename(created)}”`)
+        await window.api.openPath(created)
+      }
     } else if (action === 'rename') {
       const name = await this.hooks.askName('重命名', basename(file))
       if (name && name !== basename(file)) {
-        await window.api.fsRename(file, name)
+        const target = await window.api.fsRename(file, name)
         await this.refreshFiles()
+        if (target) this.offerUndo(`已重命名为“${basename(target)}”`)
       }
     } else if (action === 'trash') {
       if (confirm(`将“${basename(file)}”移到废纸篓？`)) {
         await window.api.fsTrash(file)
         await this.refreshFiles()
+        if (await window.api.fsUndoLabel()) this.offerUndo(`已将“${basename(file)}”移到废纸篓`)
       }
     }
   }

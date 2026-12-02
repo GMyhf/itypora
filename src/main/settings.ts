@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { promises as fs } from 'fs'
 import path from 'path'
+import { writeFileAtomic } from './atomic'
 
 export interface Settings {
   theme: string
@@ -21,6 +22,12 @@ export interface Settings {
   imageAlign: 'left' | 'center'
   spellcheck: boolean
   restoreSession: boolean
+  /** Word 导出方式：内置（公式为图片）或 pandoc（公式为可编辑的 Word 公式，需另装 pandoc） */
+  docxEngine: 'builtin' | 'pandoc'
+  /** 启动时检查 GitHub 上的新版本 */
+  checkUpdates: boolean
+  /** 上次自动检查更新的时间（毫秒） */
+  lastUpdateCheck: number
 }
 
 export const DEFAULTS: Settings = {
@@ -42,6 +49,9 @@ export const DEFAULTS: Settings = {
   imageAlign: 'center',
   spellcheck: true,
   restoreSession: true,
+  docxEngine: 'builtin',
+  checkUpdates: true,
+  lastUpdateCheck: 0,
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json')
@@ -61,6 +71,6 @@ export const getSettings = () => current
 export async function patchSettings(patch: Partial<Settings>): Promise<Settings> {
   current = { ...current, ...patch }
   await fs.mkdir(path.dirname(file()), { recursive: true })
-  await fs.writeFile(file(), JSON.stringify(current, null, 2), 'utf8')
+  await writeFileAtomic(file(), JSON.stringify(current, null, 2))
   return current
 }

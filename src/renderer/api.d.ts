@@ -34,6 +34,12 @@ export interface Settings {
   imageAlign: 'left' | 'center'
   spellcheck: boolean
   restoreSession: boolean
+  /** Word 导出方式：内置（公式为图片）或 pandoc（公式为可编辑的 Word 公式，需另装 pandoc） */
+  docxEngine: 'builtin' | 'pandoc'
+  /** 启动时检查 GitHub 上的新版本 */
+  checkUpdates: boolean
+  /** 上次自动检查更新的时间（毫秒） */
+  lastUpdateCheck: number
 }
 
 export interface SearchResult {
@@ -52,14 +58,16 @@ export interface SlideDeck {
 
 export interface Api {
   on(channel: 'file:open', cb: (f: FileInfo) => void): void
-  on(channel: 'file:request-save', cb: (saveAs: boolean) => void): void
+  on(channel: 'file:request-save', cb: (saveAs: boolean, silent: boolean) => void): void
   on(channel: 'cmd', cb: (name: string, arg?: unknown) => void): void
   on(channel: 'settings:changed', cb: (s: Settings) => void): void
   on(channel: 'folder:set', cb: (folder: string) => void): void
   on(channel: 'doc:path', cb: (p: { path: string | null; baseUrl: string | null; folder: string | null }) => void): void
   ready(): Promise<{ settings: Settings; themes: string[][]; platform: string; init: FileInfo | null }>
-  save(content: string, saveAs: boolean, silent: boolean): Promise<boolean>
+  /** 成功时返回实际写入磁盘的内容，失败或取消返回 null */
+  save(content: string, saveAs: boolean, silent: boolean): Promise<string | null>
   setDirty(dirty: boolean): void
+  saveDone(ok: boolean): void
   recovery(content: string): void
   setScroll(top: number): void
   openPath(file: string): Promise<void>
@@ -70,14 +78,19 @@ export interface Api {
     query: string,
     opts: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean },
   ): Promise<{ error: string; results: SearchResult[]; truncated: boolean }>
-  treeMenu(file: string, isDir: boolean): Promise<'create' | 'rename' | 'trash' | 'reveal' | null>
+  treeMenu(file: string, isDir: boolean): Promise<'create' | 'rename' | 'trash' | 'undo' | null>
   fsCreate(dir: string, name: string): Promise<string | null>
   fsRename(file: string, name: string): Promise<string | null>
   fsTrash(file: string): Promise<void>
+  /** 撤销最近一次文件操作，返回它的描述 */
+  fsUndo(): Promise<string | null>
+  fsUndoLabel(): Promise<string | null>
   saveImage(bytes: Uint8Array, ext: string): Promise<string>
   pickImage(): Promise<string | null>
   uploadImages(markdown: string): Promise<string | null>
   exportDoc(kind: 'html' | 'pdf' | 'docx', markdown: string, diagrams?: Record<string, string>): Promise<boolean>
+  /** 复制为公众号格式（内联样式的 HTML）；返回内嵌的本地图片数 */
+  copyWechat(markdown: string, diagrams: Record<string, string>): Promise<{ localImages: number } | null>
   patchSettings(patch: Partial<Settings>): Promise<Settings>
   themeCss(id: string): Promise<string>
   renderSlides(markdown: string, diagrams: Record<string, string>): Promise<SlideDeck>

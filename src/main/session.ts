@@ -1,6 +1,7 @@
 import { app, Rectangle } from 'electron'
 import { promises as fs } from 'fs'
 import path from 'path'
+import { writeFileAtomic } from './atomic'
 
 /** 会话状态：窗口位置大小、退出时打开的文件、各文件的阅读位置。与设置分开存，频繁写入不触发设置广播。 */
 interface SessionState {
@@ -27,7 +28,7 @@ export async function loadSession(): Promise<void> {
 
 async function write() {
   await fs.mkdir(path.dirname(file()), { recursive: true })
-  await fs.writeFile(file(), JSON.stringify(state, null, 2), 'utf8')
+  await writeFileAtomic(file(), JSON.stringify(state, null, 2))
 }
 
 function persist() {
