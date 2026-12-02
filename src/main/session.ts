@@ -7,11 +7,14 @@ interface SessionState {
   bounds: Rectangle | null
   files: string[]
   scroll: Record<string, number>
+  /** 最近打开/保存过的文件，最新的在前 */
+  recent: string[]
 }
 
 const MAX_SCROLL_ENTRIES = 200
 const file = () => path.join(app.getPath('userData'), 'session.json')
-let state: SessionState = { bounds: null, files: [], scroll: {} }
+let state: SessionState = { bounds: null, files: [], scroll: {}, recent: [] }
+const MAX_RECENT = 50
 let timer: NodeJS.Timeout | undefined
 
 export async function loadSession(): Promise<void> {
@@ -60,5 +63,17 @@ export function setScroll(file: string, top: number) {
   if (top > 0) state.scroll[file] = Math.round(top)
   const keys = Object.keys(state.scroll)
   for (const k of keys.slice(0, Math.max(0, keys.length - MAX_SCROLL_ENTRIES))) delete state.scroll[k]
+  persist()
+}
+
+export const getRecent = () => state.recent
+
+export function addRecent(file: string) {
+  state.recent = [file, ...state.recent.filter((f) => f !== file)].slice(0, MAX_RECENT)
+  persist()
+}
+
+export function removeRecent(file: string) {
+  state.recent = state.recent.filter((f) => f !== file)
   persist()
 }

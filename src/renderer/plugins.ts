@@ -2,6 +2,7 @@ import { $prose } from '@milkdown/kit/utils'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet, EditorView } from '@milkdown/kit/prose/view'
 import type { Node as PMNode } from '@milkdown/kit/prose/model'
+import { buildMatcher, findAll, FindOptions, replacementFor } from '../main/textsearch'
 
 // ---------- 查找替换 ----------
 
@@ -11,24 +12,49 @@ interface Match {
 }
 interface FindState {
   query: string
+  opts: FindOptions
   current: number
   matches: Match[]
+  /** 正则写错时的提示 */
+  error: string
 }
 
 const findKey = new PluginKey<FindState>('itypora-find')
 
-function computeMatches(doc: PMNode, query: string): Match[] {
+/**
+ * 逐个文本块拼出纯文本再匹配，这样“foo **bar**”这种跨行内格式的词也能找到。
+ * 图片、换行等非文本行内节点用占位字符代替，保证偏移能换算回文档位置。
+ */
+function computeMatches(doc: PMNode, re: RegExp | null): Match[] {
   const out: Match[] = []
-  if (!query) return out
-  const q = query.toLowerCase()
-  doc.descendants((node, pos) => {
-    if (!node.isText) return
-    const t = node.text!.toLowerCase()
-    for (let i = t.indexOf(q); i !== -1; i = t.indexOf(q, i + q.length)) {
-      out.push({ from: pos + i, to: pos + i + q.length })
-    }
+  if (!re) return out
+  doc.descendants((block, blockPos) => {
+    if (!block.isTextblock) return true
+    let text = ''
+    const starts: number[] = [] // text 中第 i 个字符对应的文档位置
+    block.forEach((child, offset) => {
+      const pos = blockPos + 1 + offset
+      if (child.isText) {
+        for (let i = 0; i < child.text!.length; i++) starts.push(pos + i)
+        text += child.text
+      } else {
+        starts.push(pos)
+        text += '\uFFFC'
+      }
+    })
+    starts.push(blockPos + 1 + block.content.size)
+    for (const [a, b] of findAll(text, re)) out.push({ from: starts[a], to: starts[b - 1] + 1 })
+    return false
   })
   return out
+}
+
+function matcherFor(query: string, opts: FindOptions): { re: RegExp | null; error: string } {
+  try {
+    return { re: buildMatcher(query, opts), error: '' }
+  } catch {
+    return { re: null, error: '正则有误' }
+  }
 }
 
 export const findPlugin = $prose(
@@ -36,15 +62,17 @@ export const findPlugin = $prose(
     new Plugin<FindState>({
       key: findKey,
       state: {
-        init: () => ({ query: '', current: 0, matches: [] }),
+        init: () => ({ query: '', opts: {}, current: 0, matches: [], error: '' }),
         apply(tr, prev) {
           const meta = tr.getMeta(findKey) as Partial<FindState> | undefined
-          if (!meta && !tr.docChanged) return prev
+          if (!meta && (!tr.docChanged || !prev.query)) return prev
           const query = meta?.query ?? prev.query
-          const matches = computeMatches(tr.doc, query)
+          const opts = meta?.opts ?? prev.opts
+          const { re, error } = matcherFor(query, opts)
+          const matches = computeMatches(tr.doc, re)
           const wanted = meta?.current ?? prev.current
           const current = matches.length ? ((wanted % matches.length) + matches.length) % matches.length : 0
-          return { query, matches, current }
+          return { query, opts, matches, current, error }
         },
       },
       props: {
@@ -64,8 +92,8 @@ export const findPlugin = $prose(
 
 export const finder = {
   state: (view: EditorView) => findKey.getState(view.state)!,
-  search(view: EditorView, query: string, current = 0) {
-    view.dispatch(view.state.tr.setMeta(findKey, { query, current }))
+  search(view: EditorView, query: string, opts: FindOptions = {}, current = 0) {
+    view.dispatch(view.state.tr.setMeta(findKey, { query, opts, current }))
     this.reveal(view)
   },
   step(view: EditorView, delta: number) {
@@ -82,20 +110,25 @@ export const finder = {
     const el = node.nodeType === 3 ? node.parentElement : (node as HTMLElement)
     el?.scrollIntoView({ block: 'center' })
   },
+  replaceText(view: EditorView, m: Match, text: string) {
+    const s = this.state(view)
+    return replacementFor(view.state.doc.textBetween(m.from, m.to, '', '\uFFFC'), s.query, text, s.opts)
+  },
   replaceCurrent(view: EditorView, text: string) {
     const s = this.state(view)
     const m = s.matches[s.current]
     if (!m) return
-    view.dispatch(view.state.tr.insertText(text, m.from, m.to))
+    view.dispatch(view.state.tr.insertText(this.replaceText(view, m, text), m.from, m.to))
     this.reveal(view)
   },
-  replaceAll(view: EditorView, text: string) {
+  replaceAll(view: EditorView, text: string): number {
     const s = this.state(view)
-    if (!s.matches.length) return
+    if (!s.matches.length) return 0
     const tr = view.state.tr
     // 从后往前替换，前面的位置不会被打乱
-    for (const m of [...s.matches].reverse()) tr.insertText(text, m.from, m.to)
+    for (const m of [...s.matches].reverse()) tr.insertText(this.replaceText(view, m, text), m.from, m.to)
     view.dispatch(tr)
+    return s.matches.length
   },
 }
 

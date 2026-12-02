@@ -22,7 +22,7 @@ export interface Settings {
   lineWidth: number
   fontFamily: string
   sidebar: boolean
-  sidebarTab: 'outline' | 'files'
+  sidebarTab: 'outline' | 'files' | 'search'
   sidebarWidth: number
   lastFolder: string | null
   imageUploader: 'none' | 'picgo' | 'command'
@@ -34,6 +34,11 @@ export interface Settings {
   imageAlign: 'left' | 'center'
   spellcheck: boolean
   restoreSession: boolean
+}
+
+export interface SearchResult {
+  path: string
+  hits: { line: number; text: string; start: number; end: number }[]
 }
 
 export interface SlideDeck {
@@ -59,6 +64,12 @@ export interface Api {
   setScroll(top: number): void
   openPath(file: string): Promise<void>
   readDir(dir: string): Promise<TreeEntry[]>
+  listFiles(root: string | null): Promise<{ recent: string[]; files: string[] }>
+  searchFiles(
+    root: string,
+    query: string,
+    opts: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean },
+  ): Promise<{ error: string; results: SearchResult[]; truncated: boolean }>
   treeMenu(file: string, isDir: boolean): Promise<'create' | 'rename' | 'trash' | 'reveal' | null>
   fsCreate(dir: string, name: string): Promise<string | null>
   fsRename(file: string, name: string): Promise<string | null>

@@ -21,8 +21,8 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - 建议使用 Node LTS（20/22）；过新的 Node 版本可能出现兼容问题。
 
 ## 结构
-- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话（`session.ts`）、幻灯片分页（`slides.ts`）
-- `src/renderer/` 渲染进程：编辑器封装 `editor.ts`、ProseMirror 插件 `plugins.ts`（查找/专注/粘贴图片）、Mermaid `mermaid.ts`、演示 `presenter.ts`、侧边栏、主题
+- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话与最近文件（`session.ts`）、查找与模糊匹配（`textsearch.ts`，渲染进程也复用）、幻灯片分页（`slides.ts`）
+- `src/renderer/` 渲染进程：编辑器封装 `editor.ts`、ProseMirror 插件 `plugins.ts`（查找/专注/粘贴图片）、快速打开 `palette.ts`、Mermaid `mermaid.ts`、演示 `presenter.ts`、侧边栏、主题
 - 主题：`themes/themes.css` 覆盖 Crepe CSS 变量；自定义主题放 `~/Library/Application Support/iTypora/themes/*.css`
 
 ## 行为约定
@@ -33,5 +33,9 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - Mermaid：```` ```mermaid ```` 代码块在编辑器中显示图表预览（mermaid 按需加载）；导出 HTML/PDF 时由渲染进程预先画成 SVG 嵌入，Word 导出保留代码块
 - 演示模式（视图 → 演示，F5）：兼容 Marp 写法，开头 Front Matter 支持 `size: 16:9|4:3`、`paginate`、`header`、`footer`，独占一行且前面是空行的 `---` 分页；没有 `---` 时按一、二级标题分页。←/→、空格、PageUp/PageDown 翻页，单击下一页、右键上一页，Esc 退出；内容超出一页时自动缩小字号，鼠标闲置 2.5 秒隐藏
 - 会话：记住窗口位置大小；启动时没有指定文件就重新打开上次退出时开着的文档（偏好设置可关）；每个文件记住阅读位置。存于 `userData/session.json`，与设置分开
-- 查找：⌘G / ⇧⌘G 查找下一个/上一个
+- 查找：⌘G / ⇧⌘G 查找下一个/上一个；查找栏可切换区分大小写（Aa）、全词（ab|）、正则（.*，替换时支持 `$1`）；按文本块匹配，跨加粗/斜体等行内格式的词也能找到
+- 快速打开（⌘P）：在侧边栏当前文件夹（递归）与最近打开的文件中模糊匹配文件名，↑/↓ 选择、回车打开
+- 文件夹内搜索（⇧⌘F，或侧边栏“搜索”页）：逐行列出命中，点击打开文件并高亮该词；与查找栏共用大小写/全词/正则选项
+- 大纲随滚动高亮当前章节
+- 自动保存开启时，窗口失去焦点（切到其他应用）也会立即保存；状态栏显示最近保存时间
 - 图床：偏好设置里可选 PicGo 应用（默认 `http://127.0.0.1:36677/upload`；PicGo 没运行时会自动启动）或自定义命令（命令末尾追加图片路径，取 stdout 中最后一个 URL，同 Typora）。粘贴/插入的图片始终先存本地；在图片上右键“上传图片到图床”上传单张并替换链接，或用“编辑 → 上传所有本地图片”批量上传

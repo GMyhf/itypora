@@ -8,7 +8,8 @@ import { splitSlides } from './slides'
 import { assetsDirName, docBaseUrl, findTempImages, relativeAssetRef } from './paths'
 import { uploadEnabled, uploadFile, uploadLocalImages } from './uploader'
 import { getSettings, loadSettings, patchSettings, Settings } from './settings'
-import { flushSession, getBounds, getScroll, getSessionFiles, loadSession, setBounds, setScroll, setSessionFiles } from './session'
+import { addRecent, flushSession, getBounds, getRecent, getScroll, getSessionFiles, loadSession, removeRecent, setBounds, setScroll, setSessionFiles } from './session'
+import { buildMatcher, FindOptions, searchLines } from './textsearch'
 
 interface DocInit {
   path?: string
@@ -163,6 +164,7 @@ async function loadInto(doc: Doc, file: string) {
   startWatch(doc)
   updateTitle(doc)
   app.addRecentDocument(file)
+  addRecent(file)
   removeRecovery(doc)
   send(doc, 'file:open', fileInfo(doc, content))
 }
@@ -281,6 +283,7 @@ async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boole
   updateTitle(doc)
   removeRecovery(doc)
   app.addRecentDocument(doc.path)
+  addRecent(doc.path)
   send(doc, 'doc:path', { path: doc.path, baseUrl: docBaseUrl(doc.path), folder: doc.folder })
   return true
 }
@@ -343,6 +346,73 @@ ipcMain.handle('dir:read', async (_e, dir: string) => {
   }
 })
 
+const SKIP_DIR = (name: string) => name.startsWith('.') || name === 'node_modules' || name.endsWith('.assets')
+
+/** 递归列出文件夹下的 Markdown 文件（限制深度与数量，避免误开到家目录时卡住） */
+async function walkMarkdown(root: string, limit = 5000): Promise<string[]> {
+  const out: string[] = []
+  const visit = async (dir: string, depth: number) => {
+    if (depth > 8 || out.length >= limit) return
+    let entries: import('fs').Dirent[]
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const d of entries) {
+      if (out.length >= limit) return
+      const full = path.join(dir, d.name)
+      if (d.isDirectory()) {
+        if (!SKIP_DIR(d.name)) await visit(full, depth + 1)
+      } else if (isMd(d.name) && !d.name.startsWith('.')) out.push(full)
+    }
+  }
+  await visit(root, 0)
+  return out
+}
+
+ipcMain.handle('files:list', async (_e, root: string | null) => {
+  const recent: string[] = []
+  for (const f of getRecent()) {
+    if (await fs.access(f).then(() => true, () => false)) recent.push(f)
+    else removeRecent(f)
+  }
+  return { recent, files: root ? await walkMarkdown(root) : [] }
+})
+
+ipcMain.handle('files:search', async (_e, root: string, query: string, opts: FindOptions) => {
+  let re: RegExp | null
+  try {
+    re = buildMatcher(query, opts)
+  } catch {
+    return { error: '正则有误', results: [], truncated: false }
+  }
+  if (!re) return { error: '', results: [], truncated: false }
+  const results: { path: string; hits: ReturnType<typeof searchLines> }[] = []
+  let total = 0
+  let truncated = false
+  for (const file of await walkMarkdown(root)) {
+    if (total >= 1000) {
+      truncated = true
+      break
+    }
+    let content: string
+    try {
+      const st = await fs.stat(file)
+      if (st.size > 5 * 1024 * 1024) continue
+      content = await fs.readFile(file, 'utf8')
+    } catch {
+      continue
+    }
+    const hits = searchLines(content, re, 50)
+    if (hits.length) {
+      results.push({ path: file, hits })
+      total += hits.length
+    }
+  }
+  return { error: '', results, truncated }
+})
+
 ipcMain.handle('tree:menu', (e, file: string, isDir: boolean) => {
   const doc = docOf(e)
   return new Promise<string | null>((resolve) => {
@@ -392,6 +462,7 @@ ipcMain.handle('fs:rename', async (e, file: string, name: string) => {
     // 目标不存在，可以继续
   }
   await fs.rename(file, target)
+  removeRecent(file)
   for (const d of docs.values()) {
     if (d.path === file) {
       d.path = target
@@ -587,6 +658,7 @@ async function buildMenu() {
       submenu: [
         { label: '新建', accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
         { label: '打开…', accelerator: 'CmdOrCtrl+O', click: () => pickAndOpen() },
+        item('快速打开…', 'CmdOrCtrl+P', 'quick-open'),
         {
           label: '打开文件夹…',
           accelerator: 'CmdOrCtrl+Shift+O',
@@ -637,6 +709,8 @@ async function buildMenu() {
         { type: 'separator' },
         item('插入图片…', 'Ctrl+CmdOrCtrl+I', 'insert-image'),
         item('上传所有本地图片', undefined, 'upload-images'),
+        { type: 'separator' },
+        item('在文件夹中搜索…', 'Shift+CmdOrCtrl+F', 'search-folder'),
       ],
     },
     {
@@ -670,6 +744,7 @@ async function buildMenu() {
         { ...item('显示/隐藏侧边栏', 'CmdOrCtrl+Shift+L', 'toggle-sidebar') },
         item('大纲', 'Ctrl+CmdOrCtrl+1', 'sidebar-outline'),
         item('文件', 'Ctrl+CmdOrCtrl+2', 'sidebar-files'),
+        item('搜索', 'Ctrl+CmdOrCtrl+3', 'sidebar-search'),
         { type: 'separator' },
         item('源码模式', 'CmdOrCtrl+/', 'toggle-source'),
         item('专注模式', 'F8', 'toggle-focus'),

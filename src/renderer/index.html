@@ -12,14 +12,25 @@
         <div class="tabs">
           <button data-tab="outline" class="active">大纲</button>
           <button data-tab="files">文件</button>
+          <button data-tab="search">搜索</button>
         </div>
         <div id="outline" class="panel"></div>
         <div id="files" class="panel"></div>
+        <div id="search" class="panel">
+          <input id="search-input" placeholder="在文件夹中搜索" spellcheck="false" />
+          <div id="search-status" class="hint"></div>
+          <div id="search-results"></div>
+        </div>
         <div id="resizer"></div>
       </aside>
       <div id="content">
         <div id="findbar" hidden>
           <input id="find-input" placeholder="查找" spellcheck="false" />
+          <span class="find-opts">
+            <button type="button" id="find-case" class="toggle" title="区分大小写">Aa</button>
+            <button type="button" id="find-word" class="toggle" title="全词匹配">ab|</button>
+            <button type="button" id="find-regex" class="toggle" title="正则表达式">.*</button>
+          </span>
           <span id="find-count"></span>
           <button id="find-prev" title="上一个">↑</button>
           <button id="find-next" title="下一个">↓</button>
@@ -32,7 +43,7 @@
         </div>
         <div id="scroller"><div id="app"></div></div>
         <textarea id="source" hidden spellcheck="false"></textarea>
-        <div id="statusbar"><span id="mode-badge"></span><span id="stats"></span></div>
+        <div id="statusbar"><span id="mode-badge"></span><span id="stats"></span><span id="save-state"></span></div>
       </div>
     </div>
 
@@ -60,6 +71,12 @@
         <label class="check"><input id="pref-restore-session" type="checkbox" /> 启动时重新打开上次的文件</label>
         <div class="actions"><button type="button" id="prefs-close" class="primary">完成</button></div>
       </form>
+    </div>
+    <div id="palette" hidden>
+      <div class="palette-box">
+        <input id="palette-input" placeholder="输入文件名，回车打开" spellcheck="false" />
+        <div id="palette-list"></div>
+      </div>
     </div>
     <style id="custom-theme"></style>
     <script type="module" src="./main.ts"></script>

@@ -1,7 +1,12 @@
+import type { SearchResult } from './api'
 import type { OutlineItem } from './outline'
+
+export type SidebarTab = 'outline' | 'files' | 'search'
 
 export interface SidebarHooks {
   jump(pos: number): void
+  /** 点击搜索结果：打开文件并定位到该词 */
+  openHit(file: string, query: string): void
   askName(title: string, value: string): Promise<string | null>
   currentPath(): string | null
 }
@@ -16,20 +21,44 @@ export class Sidebar {
   private expanded = new Set<string>()
   private folder: string | null = null
 
-  constructor(private hooks: SidebarHooks, private onTab: (tab: 'outline' | 'files') => void) {
+  constructor(private hooks: SidebarHooks, private onTab: (tab: SidebarTab) => void) {
     this.el.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
-      b.addEventListener('click', () => this.showTab(b.dataset.tab as 'outline' | 'files', true)),
+      b.addEventListener('click', () => this.showTab(b.dataset.tab as SidebarTab, true)),
     )
+    this.bindSearch()
   }
 
-  showTab(tab: 'outline' | 'files', notify = false) {
+  showTab(tab: SidebarTab, notify = false) {
     this.el.dataset.tab = tab
     this.el.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab))
+    if (tab === 'search') this.searchInput.focus()
     if (notify) this.onTab(tab)
+  }
+
+  get tab(): SidebarTab {
+    return this.el.dataset.tab as SidebarTab
+  }
+
+  // ---------- 大纲 ----------
+
+  private outlineRows: HTMLElement[] = []
+  private activeRow = -1
+
+  /** 高亮当前所在章节，并让它在大纲里可见 */
+  setActive(index: number) {
+    if (index === this.activeRow) return
+    this.outlineRows[this.activeRow]?.classList.remove('current')
+    this.activeRow = index
+    const row = this.outlineRows[index]
+    if (!row) return
+    row.classList.add('current')
+    row.scrollIntoView({ block: 'nearest' })
   }
 
   setOutline(items: OutlineItem[]) {
     this.outlineEl.replaceChildren()
+    this.outlineRows = []
+    this.activeRow = -1
     if (!items.length) {
       this.outlineEl.append(this.hint('还没有标题'))
       return
@@ -43,12 +72,86 @@ export class Sidebar {
       row.title = it.text
       row.addEventListener('click', () => this.hooks.jump(it.pos))
       this.outlineEl.append(row)
+      this.outlineRows.push(row)
     }
   }
 
   async setFolder(folder: string | null) {
     this.folder = folder
     await this.refreshFiles()
+    if (this.searchInput.value) this.runSearch()
+  }
+
+  get currentFolder() {
+    return this.folder
+  }
+
+  // ---------- 文件夹内搜索 ----------
+
+  private searchInput = document.getElementById('search-input') as HTMLInputElement
+  private searchStatus = document.getElementById('search-status')!
+  private searchResults = document.getElementById('search-results')!
+  private searchSeq = 0
+  private searchTimer: ReturnType<typeof setTimeout> | undefined
+  /** 与编辑器查找栏共用的选项（区分大小写、全词、正则） */
+  searchOptions: () => { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean } = () => ({})
+
+  private bindSearch() {
+    this.searchInput.addEventListener('input', () => {
+      clearTimeout(this.searchTimer)
+      this.searchTimer = setTimeout(() => this.runSearch(), 250)
+    })
+    this.searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        clearTimeout(this.searchTimer)
+        this.runSearch()
+      }
+    })
+  }
+
+  focusSearch(query?: string) {
+    this.showTab('search', true)
+    if (query) this.searchInput.value = query
+    this.searchInput.select()
+    if (this.searchInput.value) this.runSearch()
+  }
+
+  async runSearch() {
+    const query = this.searchInput.value
+    const seq = ++this.searchSeq
+    this.searchResults.replaceChildren()
+    if (!this.folder) return void (this.searchStatus.textContent = '先通过“文件 ▸ 打开文件夹…”选择一个目录')
+    if (!query) return void (this.searchStatus.textContent = '')
+    this.searchStatus.textContent = '搜索中…'
+    const r = await window.api.searchFiles(this.folder, query, this.searchOptions())
+    if (seq !== this.searchSeq) return // 已有更新的搜索
+    if (r.error) return void (this.searchStatus.textContent = r.error)
+    const count = r.results.reduce((n, f) => n + f.hits.length, 0)
+    this.searchStatus.textContent = count
+      ? `${r.results.length} 个文件，${count} 处${r.truncated ? '（结果过多，只显示前一部分）' : ''}`
+      : '无结果'
+    for (const f of r.results) this.searchResults.append(this.resultGroup(f, query))
+  }
+
+  private resultGroup(f: SearchResult, query: string) {
+    const group = document.createElement('div')
+    const head = document.createElement('div')
+    head.className = 'row search-file'
+    head.textContent = `${basename(f.path)}  (${f.hits.length})`
+    head.title = f.path
+    head.addEventListener('click', () => this.hooks.openHit(f.path, query))
+    group.append(head)
+    for (const h of f.hits) {
+      const row = document.createElement('div')
+      row.className = 'row search-hit'
+      const mark = document.createElement('mark')
+      mark.textContent = h.text.slice(h.start, h.end)
+      row.append(`${h.line}: ${h.text.slice(0, h.start)}`, mark, h.text.slice(h.end))
+      row.title = h.text
+      row.addEventListener('click', () => this.hooks.openHit(f.path, mark.textContent!))
+      group.append(row)
+    }
+    return group
   }
 
   /** 当前打开的文件变了：只更新高亮 */

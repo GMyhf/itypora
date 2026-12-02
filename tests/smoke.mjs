@@ -6,7 +6,8 @@ import path from 'path'
 const work = process.argv[2]
 const file = path.join(work, 'test.md')
 await fs.mkdir(work, { recursive: true })
-await fs.writeFile(file, '# 初始标题\n\nsome text\n\n```mermaid\ngraph TD\n  A[开始] --> B[结束]\n```\n\n## 小节\n\n内容\n')
+await fs.writeFile(path.join(work, 'other.md'), '# 另一篇\n\n这里藏着 needle 一词\n')
+await fs.writeFile(file, '# 初始标题\n\nsome text，跨格式 foo**bar**\n\n```mermaid\ngraph TD\n  A[开始] --> B[结束]\n```\n\n## 小节\n\n内容\n')
 const errors = []
 const check = (ok, msg) => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`)
@@ -72,6 +73,41 @@ await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webCo
 await win.fill('#find-input', 'text')
 await win.waitForSelector('.find-match')
 check((await win.locator('#find-count').innerText()) === '1/1', '查找高亮并计数')
+await win.fill('#find-input', 'foobar')
+await win.waitForFunction(() => document.getElementById('find-count').textContent === '1/1')
+check(true, '跨行内格式（foo**bar**）也能找到')
+await win.click('#find-regex')
+await win.fill('#find-input', '小.')
+await win.waitForFunction(() => document.getElementById('find-count').textContent === '1/1')
+await win.fill('#find-input', '(')
+await win.waitForFunction(() => document.getElementById('find-count').textContent === '正则有误')
+check(true, '正则查找与错误提示')
+await win.click('#find-regex')
+await win.click('#find-close')
+
+// 文件夹内全文搜索 -> 点击结果打开文件并定位
+await send('search-folder')
+await win.fill('#search-input', 'needle')
+await win.waitForSelector('#search-results .search-hit', { timeout: 10000 })
+check((await win.locator('#search-results .search-hit mark').first().innerText()) === 'needle', '文件夹搜索列出命中')
+await win.screenshot({ path: path.join(work, 'search.png') })
+await win.locator('#search-results .search-hit').first().click()
+await win.waitForFunction(() => document.querySelector('.ProseMirror h1')?.textContent === '另一篇')
+await win.waitForFunction(() => document.getElementById('find-count').textContent === '1/1')
+check(true, '点击搜索结果打开文件并高亮')
+
+// 快速打开回到 test.md
+await send('quick-open')
+await win.waitForSelector('#palette:not([hidden]) .palette-row')
+await win.keyboard.type('tst')
+check((await win.locator('.palette-row.selected .palette-name').innerText()) === 'test.md', '快速打开模糊匹配')
+await win.screenshot({ path: path.join(work, 'palette.png') })
+await win.keyboard.press('Enter')
+await win.waitForFunction(() => document.querySelector('.ProseMirror h1')?.textContent === '初始标题')
+check(true, '快速打开回车打开文件')
+await send('sidebar-outline')
+await win.waitForSelector('#outline .outline-row.current')
+check(true, '大纲高亮当前章节')
 
 // 主题
 await win.evaluate(() => window.api.patchSettings({ theme: 'dark' }))

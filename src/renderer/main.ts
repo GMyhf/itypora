@@ -7,9 +7,11 @@ import { Editor, extOf } from './editor'
 import { renderAllMermaid } from './mermaid'
 import { extractOutline } from './outline'
 import { finder, viewModes } from './plugins'
+import { Palette } from './palette'
 import { Presenter } from './presenter'
-import { Sidebar } from './sidebar'
+import { Sidebar, SidebarTab } from './sidebar'
 import { countStats } from './stats'
+import type { FindOptions } from '../main/textsearch'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const api = window.api
@@ -44,7 +46,7 @@ const editor = new Editor('#app', {
     if (performance.now() - loadedAt < 500 && editor.markdown() === baseline) return
     markChanged()
   },
-  onSelection: () => requestAnimationFrame(updateStats),
+  onSelection: () => statsSoon(),
   upload: async (file) => api.saveImage(new Uint8Array(await file.arrayBuffer()), extOf(file)),
 })
 
@@ -70,14 +72,30 @@ const stash = debounce(() => {
   if (!currentPath && dirty) api.recovery(markdown())
 }, 3000)
 
+let saving: Promise<void> | null = null
+
 async function save(saveAs: boolean, silent = false) {
-  const rev = revision
-  const ok = await api.save(markdown(), saveAs, silent)
-  if (!ok) return
-  if (rev === revision) dirty = false
-  else api.setDirty(true) // 保存期间又有新输入
-  if (!dirty) api.setDirty(false)
+  // 自动保存与失焦保存可能同时触发，排队执行，避免同时写盘
+  if (saving) await saving
+  if (silent && !dirty) return
+  const run = async () => {
+    const rev = revision
+    const ok = await api.save(markdown(), saveAs, silent)
+    if (!ok) return
+    if (rev === revision) dirty = false
+    else api.setDirty(true) // 保存期间又有新输入
+    if (!dirty) api.setDirty(false)
+    const t = new Date()
+    $('save-state').textContent = `已保存 ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`
+  }
+  saving = run().finally(() => (saving = null))
+  return saving
 }
+
+// 切到别的应用/窗口时立即保存（Typora 的习惯），不必等 2 秒
+window.addEventListener('blur', () => {
+  if (settings?.autoSave && currentPath && dirty) save(false, true)
+})
 
 async function load(info: FileInfo) {
   const keep = info.reload ? scroller.scrollTop : info.scroll ?? 0
@@ -96,20 +114,61 @@ async function load(info: FileInfo) {
   if (keep && !info.reload) setTimeout(() => (scroller.scrollTop = keep), 300)
   if (info.folder && info.folder !== sidebarFolder) await setFolder(info.folder)
   sidebar.markCurrent()
+  if (!info.reload) $('save-state').textContent = ''
   refreshDerived()
   if (!info.reload) editor.focus()
+  if (pendingFind && pendingFind.path === info.path) {
+    const q = pendingFind.query
+    pendingFind = null
+    openFind(false, q)
+  }
 }
+
+/** 从文件夹搜索结果打开文件后，要在新文档里定位的词 */
+let pendingFind: { path: string; query: string } | null = null
 
 // 记住每个文件的阅读位置
 scroller.addEventListener('scroll', debounce(() => currentPath && api.setScroll(scroller.scrollTop), 500))
+
+// 大纲跟随滚动高亮当前章节
+let outlinePositions: number[] = []
+let activeQueued = false
+function updateOutlineActive() {
+  activeQueued = false
+  const v = editor.view
+  if (!v || sidebarEl.hidden || sidebar.tab !== 'outline' || sourceMode) return
+  const top = scroller.getBoundingClientRect().top + 80
+  let idx = -1
+  for (let i = 0; i < outlinePositions.length; i++) {
+    const dom = v.nodeDOM(outlinePositions[i]) as HTMLElement | null
+    if (!dom?.getBoundingClientRect) continue
+    if (dom.getBoundingClientRect().top <= top) idx = i
+    else break
+  }
+  sidebar.setActive(idx === -1 && outlinePositions.length ? 0 : idx)
+}
+scroller.addEventListener('scroll', () => {
+  if (!activeQueued) {
+    activeQueued = true
+    requestAnimationFrame(updateOutlineActive)
+  }
+})
 
 // ---------- 大纲 / 状态栏 ----------
 
 const refreshDerived = debounce(() => {
   updateStats()
   if (!settings.sidebar || sourceMode) return
-  if (sidebarEl.dataset.tab === 'outline' && editor.doc) sidebar.setOutline(extractOutline(editor.doc))
+  if (sidebarEl.dataset.tab === 'outline' && editor.doc) {
+    const items = extractOutline(editor.doc)
+    outlinePositions = items.map((i) => i.pos)
+    sidebar.setOutline(items)
+    updateOutlineActive()
+  }
 }, 200)
+
+// 选区变化很频繁，大文档里每次都全文统计会卡，稍作节流
+const statsSoon = debounce(() => updateStats(), 120)
 
 function updateStats() {
   let text: string
@@ -140,16 +199,25 @@ const sidebar = new Sidebar(
     },
     askName,
     currentPath: () => currentPath,
+    openHit: (file, query) => {
+      if (file === currentPath) return openFind(false, query)
+      pendingFind = { path: file, query }
+      api.openPath(file)
+    },
   },
-  (tab) => api.patchSettings({ sidebarTab: tab }),
+  (tab) => {
+    api.patchSettings({ sidebarTab: tab })
+    if (tab === 'outline') refreshDerived()
+  },
 )
+sidebar.searchOptions = () => findOpts
 
 async function setFolder(folder: string | null) {
   sidebarFolder = folder
   await sidebar.setFolder(folder)
 }
 
-function setSidebar(show: boolean, tab?: 'outline' | 'files') {
+function setSidebar(show: boolean, tab?: SidebarTab) {
   sidebarEl.hidden = !show
   if (tab) sidebar.showTab(tab)
   if (show) refreshDerived()
@@ -217,12 +285,29 @@ const findBar = $('findbar')
 const findInput = $<HTMLInputElement>('find-input')
 const replaceInput = $<HTMLInputElement>('replace-input')
 
-function openFind(withReplace: boolean) {
+const findOpts: FindOptions = { caseSensitive: false, wholeWord: false, regex: false }
+const OPT_BUTTONS: [string, keyof FindOptions][] = [
+  ['find-case', 'caseSensitive'],
+  ['find-word', 'wholeWord'],
+  ['find-regex', 'regex'],
+]
+for (const [id, key] of OPT_BUTTONS) {
+  $(id).addEventListener('click', () => {
+    findOpts[key] = !findOpts[key]
+    $(id).classList.toggle('on', findOpts[key])
+    runFind()
+    findInput.focus()
+    if (!sidebarEl.hidden && sidebar.tab === 'search') sidebar.runSearch()
+  })
+}
+
+function openFind(withReplace: boolean, query?: string) {
   if (sourceMode) setSourceMode(false)
   findBar.hidden = false
   findBar.classList.toggle('with-replace', withReplace)
   const sel = editor.selectedText()
-  if (sel && !sel.includes('\n')) findInput.value = sel
+  if (query !== undefined) findInput.value = query
+  else if (sel && !sel.includes('\n')) findInput.value = sel
   findInput.focus()
   findInput.select()
   runFind()
@@ -238,7 +323,7 @@ function closeFind() {
 function runFind(current = 0) {
   const v = editor.view
   if (!v) return
-  finder.search(v, findInput.value, current)
+  finder.search(v, findInput.value, findOpts, current)
   updateFindCount()
 }
 
@@ -246,7 +331,7 @@ function updateFindCount() {
   const v = editor.view
   if (!v || !findInput.value) return ($('find-count').textContent = '')
   const s = finder.state(v)
-  $('find-count').textContent = s.matches.length ? `${s.current + 1}/${s.matches.length}` : '无结果'
+  $('find-count').textContent = s.error || (s.matches.length ? `${s.current + 1}/${s.matches.length}` : '无结果')
 }
 
 const stepFind = (d: number) => {
@@ -283,9 +368,16 @@ $('replace-one').addEventListener('click', () => {
 $('replace-all').addEventListener('click', () => {
   const v = editor.view
   if (!v) return
-  finder.replaceAll(v, replaceInput.value)
+  const n = finder.replaceAll(v, replaceInput.value)
   updateFindCount()
+  if (n) $('find-count').textContent = `已替换 ${n} 处`
 })
+
+// ---------- 快速打开 ----------
+
+const palette = new Palette((file) => api.openPath(file))
+const quickOpen = () =>
+  palette.show(sidebarFolder, currentPath, () => (sourceMode ? source.focus() : editor.focus()))
 
 // ---------- 弹窗 ----------
 
@@ -448,9 +540,16 @@ api.on('cmd', async (name, arg) => {
       setSidebar(show)
       return void api.patchSettings({ sidebar: show })
     }
+    case 'quick-open': return palette.active ? palette.close() : quickOpen()
+    case 'search-folder': {
+      setSidebar(true)
+      sidebar.focusSearch(editor.selectedText().split('\n')[0] || undefined)
+      return void api.patchSettings({ sidebar: true, sidebarTab: 'search' })
+    }
     case 'sidebar-outline':
-    case 'sidebar-files': {
-      const tab = name === 'sidebar-outline' ? 'outline' : 'files'
+    case 'sidebar-files':
+    case 'sidebar-search': {
+      const tab = name.slice(8) as SidebarTab
       setSidebar(true, tab)
       return void api.patchSettings({ sidebar: true, sidebarTab: tab })
     }

@@ -53,6 +53,9 @@ html[data-platform='darwin'] #findbar { padding-top: 30px; }
 #findbar .replace-part { display: none; gap: 6px; align-items: center; }
 #findbar.with-replace .replace-part { display: inline-flex; }
 #find-count { color: var(--chrome-muted); min-width: 48px; }
+#findbar .find-opts { display: inline-flex; gap: 2px; }
+#findbar button.toggle { padding: 3px 6px; font-family: Menlo, Monaco, monospace; font-size: 11px; color: var(--chrome-muted); }
+#findbar button.toggle.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 #findbar button, .card button {
   border: 1px solid var(--chrome-border); background: transparent; color: var(--chrome-fg);
   border-radius: 5px; padding: 3px 9px; cursor: pointer; font: inherit;
@@ -72,6 +75,7 @@ html[data-platform='darwin'] #findbar { padding-top: 30px; }
   color: var(--chrome-muted); border-top: 1px solid var(--chrome-border); background: var(--chrome-bg); user-select: none;
 }
 #mode-badge { color: var(--accent); }
+#save-state:empty { display: none; }
 #stats { margin-left: auto; }
 
 /* 侧边栏 */
@@ -84,7 +88,17 @@ html[data-platform='darwin'] #sidebar { padding-top: 28px; }
 #sidebar .tabs button { flex: 1; border: 0; background: transparent; color: var(--chrome-muted); padding: 4px; border-radius: 5px; cursor: pointer; font: inherit; }
 #sidebar .tabs button.active { background: var(--chrome-hover); color: var(--chrome-fg); }
 #sidebar .panel { flex: 1; overflow-y: auto; padding-bottom: 12px; display: none; }
-#sidebar[data-tab='outline'] #outline, #sidebar[data-tab='files'] #files { display: block; }
+#sidebar[data-tab='outline'] #outline, #sidebar[data-tab='files'] #files, #sidebar[data-tab='search'] #search { display: block; }
+#search-input {
+  display: block; box-sizing: border-box; width: calc(100% - 16px); margin: 2px 8px 0; padding: 4px 8px; font: inherit;
+  border: 1px solid var(--chrome-border); border-radius: 5px; background: var(--page-bg); color: var(--chrome-fg);
+}
+#search-status { padding: 6px 10px; font-size: 12px; }
+#search-status:empty { display: none; }
+#sidebar .search-file { font-weight: 600; margin-top: 4px; }
+#sidebar .search-hit { padding-left: 20px; font-size: 12px; color: var(--chrome-muted); }
+#sidebar .search-hit mark { background: var(--find-bg); color: var(--chrome-fg); border-radius: 2px; }
+#sidebar .outline-row.current { background: transparent; box-shadow: inset 2px 0 0 var(--accent); }
 #sidebar .row { padding: 3px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--chrome-fg); }
 #sidebar .row:hover { background: var(--chrome-hover); }
 #sidebar .row.current { background: var(--chrome-hover); color: var(--accent); font-weight: 600; }
@@ -153,3 +167,20 @@ html[data-image-align='center'] .milkdown p:has(> .milkdown-image-inline:only-ch
 #presenter .mermaid { display: flex; justify-content: center; }
 #presenter .mermaid svg { max-width: 100%; max-height: 520px; height: auto; }
 #presenter .math-block { text-align: center; }
+
+/* 快速打开 */
+#palette { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgba(0, 0, 0, 0.15); }
+.palette-box {
+  width: min(560px, 90vw); background: var(--page-bg); color: var(--chrome-fg); border: 1px solid var(--chrome-border);
+  border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); overflow: hidden; font-size: 13px;
+}
+#palette-input { display: block; box-sizing: border-box; width: 100%; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--chrome-border); outline: 0; font: 15px var(--font-family); background: transparent; color: inherit; }
+#palette-list { max-height: 50vh; overflow-y: auto; padding: 4px 0; }
+.palette-row { display: flex; align-items: baseline; gap: 10px; padding: 6px 14px; cursor: pointer; white-space: nowrap; }
+.palette-row.selected { background: var(--accent); color: #fff; }
+.palette-name { flex: none; }
+.palette-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--chrome-muted); font-size: 12px; }
+.palette-row.selected .palette-dir { color: rgba(255, 255, 255, 0.8); }
+.palette-tag { flex: none; font-size: 11px; color: var(--chrome-muted); }
+.palette-row.selected .palette-tag { color: rgba(255, 255, 255, 0.8); }
+.palette-empty { padding: 12px 14px; color: var(--chrome-muted); }

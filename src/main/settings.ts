@@ -9,7 +9,7 @@ export interface Settings {
   lineWidth: number
   fontFamily: string
   sidebar: boolean
-  sidebarTab: 'outline' | 'files'
+  sidebarTab: 'outline' | 'files' | 'search'
   sidebarWidth: number
   lastFolder: string | null
   imageUploader: 'none' | 'picgo' | 'command'

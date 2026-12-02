@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('api', {
   setScroll: (top: number) => ipcRenderer.send('doc:scroll', top),
   openPath: (file: string) => invoke('file:open-path', file),
   readDir: (dir: string) => invoke('dir:read', dir),
+  listFiles: (root: string | null) => invoke('files:list', root),
+  searchFiles: (root: string, query: string, opts: Record<string, boolean>) => invoke('files:search', root, query, opts),
   treeMenu: (file: string, isDir: boolean) => invoke('tree:menu', file, isDir),
   fsCreate: (dir: string, name: string) => invoke('fs:create', dir, name),
   fsRename: (file: string, name: string) => invoke('fs:rename', file, name),
