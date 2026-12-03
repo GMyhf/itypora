@@ -79,3 +79,37 @@
   --crepe-font-default: Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
 }
 :root[data-theme='paper'] { --page-bg: #f7f1e3; --chrome-bg: #efe6d0; --chrome-fg: #3b3226; --accent: #8a5a2b; }
+
+/* 代码块语法高亮（editor.ts 用 classHighlighter 输出 tok-* 类名）。
+   浅色主题：CodeMirror 经典配色，与 Typora 相同；深色主题：One Dark 配色。 */
+.milkdown .cm-content { color: #333; }
+.milkdown .tok-keyword { color: #708; }
+.milkdown :is(.tok-atom, .tok-bool) { color: #219; }
+.milkdown :is(.tok-number, .tok-literal) { color: #164; }
+.milkdown .tok-variableName.tok-definition, .milkdown .tok-propertyName.tok-definition { color: #00f; }
+.milkdown .tok-variableName2, .milkdown .tok-local { color: #05a; }
+.milkdown :is(.tok-typeName, .tok-className, .tok-namespace) { color: #085; }
+.milkdown .tok-comment { color: #a50; }
+.milkdown .tok-string { color: #a11; }
+.milkdown .tok-string2 { color: #f50; }
+.milkdown :is(.tok-meta, .tok-macroName) { color: #555; }
+.milkdown .tok-heading { color: #00f; font-weight: bold; }
+.milkdown .tok-link, .milkdown .tok-url { text-decoration: underline; }
+.milkdown .tok-emphasis { font-style: italic; }
+.milkdown .tok-strong { font-weight: bold; }
+.milkdown .tok-inserted { color: #164; }
+.milkdown .tok-deleted { color: #a11; }
+.milkdown .tok-invalid { color: #f00; }
+
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown .cm-content { color: #abb2bf; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown .tok-keyword { color: #c678dd; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown :is(.tok-atom, .tok-bool, .tok-number, .tok-literal) { color: #d19a66; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown .tok-variableName.tok-definition,
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown .tok-propertyName.tok-definition { color: #61afef; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown :is(.tok-variableName2, .tok-local, .tok-propertyName) { color: #e06c75; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown :is(.tok-typeName, .tok-className, .tok-namespace) { color: #e5c07b; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown .tok-comment { color: #7d8799; font-style: italic; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown :is(.tok-string, .tok-inserted) { color: #98c379; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown .tok-string2 { color: #56b6c2; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown :is(.tok-meta, .tok-macroName, .tok-operator) { color: #56b6c2; }
+:root:is([data-theme='dark'], [data-theme='night']) .milkdown :is(.tok-heading, .tok-deleted, .tok-invalid) { color: #e06c75; }

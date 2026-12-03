@@ -2,6 +2,7 @@ import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 import './style.css'
 import './themes/themes.css'
+import './themes/typora.css'
 import type { FileInfo, Settings } from './api'
 import { Editor, extOf } from './editor'
 import { renderAllMermaid } from './mermaid'
@@ -121,6 +122,7 @@ async function load(info: FileInfo) {
   if (sourceMode) setSourceMode(false, false)
   closeFind()
   currentPath = info.path
+  $('titlebar').textContent = info.path ? info.path.slice(info.path.lastIndexOf('/') + 1) : '未命名'
   editor.baseUrl = info.baseUrl
   await editor.load(info.content)
   resetBaseline(info.content)
@@ -546,7 +548,7 @@ $('pref-font-size').addEventListener('change', (e) => {
 })
 $('pref-line-width').addEventListener('change', (e) => {
   const n = Number((e.target as HTMLInputElement).value)
-  if (n >= 480 && n <= 1600) api.patchSettings({ lineWidth: n })
+  if (n === 0 || (n >= 480 && n <= 1600)) api.patchSettings({ lineWidth: n })
 })
 $('pref-font-family').addEventListener('change', (e) => api.patchSettings({ fontFamily: (e.target as HTMLInputElement).value.trim() }))
 $('pref-auto-save').addEventListener('change', (e) => api.patchSettings({ autoSave: (e.target as HTMLInputElement).checked }))
@@ -560,7 +562,8 @@ async function applySettings(s: Settings) {
   settings = s
   root.dataset.imageAlign = s.imageAlign
   root.style.setProperty('--font-size', `${s.fontSize}px`)
-  root.style.setProperty('--line-width', `${s.lineWidth}px`)
+  if (s.lineWidth) root.style.setProperty('--line-width', `${s.lineWidth}px`)
+  else root.style.removeProperty('--line-width')
   root.style.setProperty('--sidebar-width', `${s.sidebarWidth}px`)
   if (s.fontFamily) root.style.setProperty('--font-family', s.fontFamily)
   else root.style.removeProperty('--font-family')
@@ -569,7 +572,7 @@ async function applySettings(s: Settings) {
     const custom = s.theme.startsWith('custom:')
     $('custom-theme').textContent = custom ? await api.themeCss(s.theme) : ''
   }
-  root.dataset.theme = s.theme === 'system' ? (dark.matches ? 'dark' : 'light') : s.theme.startsWith('custom:') ? 'light' : s.theme
+  root.dataset.theme = s.theme === 'system' ? (dark.matches ? 'night' : 'typora') : s.theme.startsWith('custom:') ? 'light' : s.theme
 }
 dark.addEventListener('change', () => settings && applySettings(settings))
 
@@ -692,6 +695,8 @@ api.on('file:request-save', async (saveAs, silent) => {
   }
 })
 api.on('settings:changed', (s) => applySettings(s))
+// macOS 隐藏了原生标题栏：与 Typora 一样把文件名居中显示在窗口顶部
+api.on('doc:title', (name, dirty) => ($('titlebar').textContent = `${name}${dirty ? ' — 已编辑' : ''}`))
 api.on('folder:set', (folder) => {
   setSidebar(true, 'files')
   api.patchSettings({ sidebar: true, sidebarTab: 'files', lastFolder: folder })

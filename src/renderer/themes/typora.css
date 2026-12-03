@@ -1,0 +1,152 @@
+/* Typora 风格（对照 Typora 自带的 Github 主题：github.css + base.css 的取值），默认浅色主题。
+   字体：拉丁字符用 Open Sans（与 Typora 一样内置），中文回落到系统字体（macOS 为苹方）。 */
+@import '@fontsource/open-sans/latin-400.css';
+@import '@fontsource/open-sans/latin-400-italic.css';
+@import '@fontsource/open-sans/latin-700.css';
+@import '@fontsource/open-sans/latin-700-italic.css';
+@import '@fontsource/open-sans/latin-ext-400.css';
+@import '@fontsource/open-sans/latin-ext-400-italic.css';
+@import '@fontsource/open-sans/latin-ext-700.css';
+@import '@fontsource/open-sans/latin-ext-700-italic.css';
+
+:root[data-theme='typora'] {
+  --page-bg: #ffffff;
+  --chrome-bg: #fafafa;
+  --chrome-fg: #333;
+  --chrome-muted: #777;
+  --accent: #4183c4;
+  --font-family: 'Open Sans', 'Clear Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI Emoji', 'SF Pro', 'PingFang SC', sans-serif;
+  --code-font: 'Lucida Console', Consolas, Courier, monospace;
+  /* 正文宽度：与 Typora 一样随窗口变宽（设置里的“正文宽度”为 0 时生效） */
+  --auto-line-width: 860px;
+}
+@media only screen and (min-width: 1400px) { :root[data-theme='typora'] { --auto-line-width: 1024px; } }
+@media only screen and (min-width: 1800px) { :root[data-theme='typora'] { --auto-line-width: 1200px; } }
+
+:root[data-theme='typora'] .milkdown {
+  --crepe-color-background: #ffffff;
+  --crepe-color-on-background: #333333;
+  --crepe-color-surface: #f8f8f8;
+  --crepe-color-surface-low: #f3f4f4;
+  --crepe-color-on-surface: #333333;
+  --crepe-color-on-surface-variant: #777777;
+  --crepe-color-outline: #777777;
+  --crepe-color-primary: #4183c4;
+  --crepe-color-secondary: #e7eaed;
+  --crepe-color-on-secondary: #333333;
+  --crepe-color-inline-code: #333333;
+  --crepe-color-hover: #f0f0f0;
+  --crepe-color-selected: #b5d6fc;
+  --crepe-color-inline-area: #f3f4f4;
+  --crepe-font-title: var(--font-family);
+  --crepe-font-code: var(--code-font);
+}
+
+/* ---------- 正文 ---------- */
+:root[data-theme='typora'] #app { padding: 6px 0 0; }
+html[data-platform='darwin'][data-theme='typora'] #app { padding-top: 0; }
+:root[data-theme='typora'] #app .milkdown .ProseMirror {
+  line-height: 1.6; padding: 30px 30px 100px; -webkit-font-smoothing: antialiased;
+}
+:root[data-theme='typora'] #app .ProseMirror p { line-height: 1.6; padding: 0; margin: 0.8em 0; }
+:root[data-theme='typora'] #app .ProseMirror li p { margin: 0.5rem 0; }
+:root[data-theme='typora'] #app .ProseMirror > :first-child { margin-top: 0; }
+
+:root[data-theme='typora'] #app .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: bold; margin: 1rem 0; padding: 0; line-height: 1.4;
+}
+:root[data-theme='typora'] #app .ProseMirror h1 { font-size: 2.25em; line-height: 1.2; border-bottom: 1px solid #eee; }
+:root[data-theme='typora'] #app .ProseMirror h2 { font-size: 1.75em; line-height: 1.225; border-bottom: 1px solid #eee; }
+:root[data-theme='typora'] #app .ProseMirror h3 { font-size: 1.5em; line-height: 1.43; }
+:root[data-theme='typora'] #app .ProseMirror h4 { font-size: 1.25em; }
+:root[data-theme='typora'] #app .ProseMirror h5 { font-size: 1em; }
+:root[data-theme='typora'] #app .ProseMirror h6 { font-size: 1em; color: #777; }
+:root[data-theme='typora'] #app .ProseMirror :is(h1, h2, h3, h4, h5, h6) code { font-size: inherit; }
+
+:root[data-theme='typora'] #app .ProseMirror a { color: #4183c4; }
+
+/* 行内代码 */
+:root[data-theme='typora'] #app .ProseMirror code {
+  display: inline; color: inherit; background-color: #f3f4f4; border: 1px solid #e7eaed; border-radius: 3px;
+  padding: 0 2px; font-size: 0.9em; line-height: inherit; font-family: var(--code-font);
+}
+
+/* 引用 */
+:root[data-theme='typora'] #app .ProseMirror blockquote {
+  border-left: 4px solid #dfe2e5; padding: 0 15px; margin: 0.8em 0; color: #777; box-sizing: border-box;
+}
+:root[data-theme='typora'] #app .ProseMirror blockquote::before { display: none; }
+:root[data-theme='typora'] #app .ProseMirror blockquote > :first-child { margin-top: 0; }
+:root[data-theme='typora'] #app .ProseMirror blockquote > :last-child { margin-bottom: 0; }
+:root[data-theme='typora'] #app .milkdown blockquote.callout { color: #333; }
+
+/* 分割线 */
+:root[data-theme='typora'] #app .ProseMirror hr {
+  height: 2px; padding: 0; margin: 16px 0; background-color: #e7e7e7; border: 0 none;
+}
+
+/* 列表：项目符号与 Typora 一样贴着文字、与首行居中对齐，缩进 30px */
+:root[data-theme='typora'] #app .milkdown .milkdown-list-item-block li { gap: 0; }
+:root[data-theme='typora'] #app .milkdown .milkdown-list-item-block li .label-wrapper {
+  height: 1.6em; width: 30px; margin-top: 0.5rem; padding: 0 6px 0 0; justify-content: flex-end; align-items: center; color: #333;
+}
+:root[data-theme='typora'] #app .milkdown .milkdown-list-item-block li .label-wrapper .label {
+  height: auto; width: auto; padding: 0; line-height: 1.6; display: inline-flex; align-items: center;
+}
+:root[data-theme='typora'] #app .milkdown .milkdown-list-item-block li .label-wrapper svg { fill: #333; width: 20px; height: 20px; margin-right: -4px; }
+
+/* 表格 */
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block { margin: 0.8em 0; }
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block table { border-collapse: collapse; width: 100%; }
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block :is(th, td) {
+  border: 1px solid #dfe2e5; padding: 6px 13px; line-height: 1.6; text-align: left;
+}
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block :is(th, td) p { margin: 0; }
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block th { font-weight: bold; background-color: #f8f8f8; }
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block tr:nth-child(2n) { background-color: #f8f8f8; }
+
+/* 代码块（对应 Typora 的 .md-fences）：语言选择与复制按钮悬停时才出现在右上角 */
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block {
+  background: #f8f8f8; border: 1px solid #e7eaed; border-radius: 3px; margin: 15px 0; padding: 8px 4px 6px;
+}
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block .tools {
+  position: absolute; top: 2px; right: 6px; z-index: 3; gap: 6px; opacity: 0; transition: opacity 0.12s;
+}
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block:hover .tools,
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block:focus-within .tools { opacity: 1; }
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block .tools .language-button { color: #b4654d; }
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block :is(.cm-editor, .cm-gutters) { background: #f8f8f8; }
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block :is(.cm-activeLine, .cm-activeLineGutter) { background: transparent; }
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block :is(.cm-content, .cm-gutters),
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block-placeholder {
+  font-family: var(--code-font); font-size: 0.9rem; line-height: 1.5;
+}
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block .cm-gutters { color: #999; }
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block .cm-selectionBackground { background: #b5d6fc !important; }
+
+/* ---------- 界面 ---------- */
+:root[data-theme='typora'] #sidebar { background: #fafafa; border-right: 1px solid #ececec; }
+:root[data-theme='typora'] #statusbar { background: #fff; border-top-color: transparent; }
+
+/* 表格列宽按内容自动分配（Typora 的表格不是等宽列） */
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block table { table-layout: auto; }
+:root[data-theme='typora'] #app .milkdown .milkdown-table-block :is(th, td) { min-width: 0; vertical-align: middle; }
+
+/* 公式：与正文同色 */
+:root[data-theme='typora'] #app .milkdown span[data-type='math_inline'] { color: inherit; padding: 0 2px; }
+
+/* 侧边栏大纲：当前章节加粗，不用强调色 */
+:root[data-theme='typora'] #sidebar { font-size: 14px; }
+:root[data-theme='typora'] #sidebar .tabs button { font-size: 13px; }
+:root[data-theme='typora'] #sidebar .outline-row.current { box-shadow: none; background: transparent; color: #333; font-weight: 600; }
+:root[data-theme='typora'] #sidebar .row:hover { background: #ededed; }
+/* 折叠箭头平时隐藏，指到行号栏时才出现（Typora 代码块没有折叠栏） */
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block .cm-foldGutter { opacity: 0; transition: opacity 0.12s; }
+:root[data-theme='typora'] #app .milkdown .milkdown-code-block .cm-gutters:hover .cm-foldGutter { opacity: 1; }
+
+/* 嵌套列表符号：一级实心圆、二级空心圆、三级及以下实心方块（与 Typora 相同） */
+:root[data-theme='typora'] #app .milkdown-list-item-block .milkdown-list-item-block .label.bullet svg circle { fill: none; stroke: #333; stroke-width: 1.2; r: 2.6px; }
+:root[data-theme='typora'] #app .milkdown-list-item-block .milkdown-list-item-block .milkdown-list-item-block .label.bullet svg { display: none; }
+:root[data-theme='typora'] #app .milkdown-list-item-block .milkdown-list-item-block .milkdown-list-item-block .label.bullet::before {
+  content: ''; width: 5px; height: 5px; margin-right: 2px; background: #333;
+}

@@ -44,38 +44,89 @@ export class Sidebar {
   // ---------- 大纲 ----------
 
   private outlineRows: HTMLElement[] = []
+  /** 每个大纲项的父项下标（-1 为顶层） */
+  private outlineParents: number[] = []
+  private outlineKeys: string[] = []
+  /** 展开着的大纲项（按“级别+标题”记，重建大纲后保持）；与 Typora 一样默认全部折叠 */
+  private outlineOpen = new Set<string>()
   private activeRow = -1
 
-  /** 高亮当前所在章节，并让它在大纲里可见 */
+  /** 高亮当前所在章节；它被折叠时高亮最近的可见上级（Typora 的做法） */
   setActive(index: number) {
     if (index === this.activeRow) return
-    this.outlineRows[this.activeRow]?.classList.remove('current')
     this.activeRow = index
-    const row = this.outlineRows[index]
+    this.paintActive()
+  }
+
+  private paintActive() {
+    this.outlineRows.forEach((r) => r.classList.remove('current'))
+    let i = this.activeRow
+    while (i >= 0 && this.outlineRows[i]?.hidden) i = this.outlineParents[i]
+    const row = this.outlineRows[i]
     if (!row) return
     row.classList.add('current')
     row.scrollIntoView({ block: 'nearest' })
   }
 
+  private paintOutline() {
+    this.outlineRows.forEach((row, i) => {
+      let p = this.outlineParents[i]
+      let hidden = false
+      while (p >= 0 && !hidden) {
+        hidden = !this.outlineOpen.has(this.outlineKeys[p])
+        p = this.outlineParents[p]
+      }
+      row.hidden = hidden
+      row.classList.toggle('open', this.outlineOpen.has(this.outlineKeys[i]))
+    })
+    this.paintActive()
+  }
+
   setOutline(items: OutlineItem[]) {
     this.outlineEl.replaceChildren()
     this.outlineRows = []
+    this.outlineParents = []
+    this.outlineKeys = []
     this.activeRow = -1
     if (!items.length) {
       this.outlineEl.append(this.hint('还没有标题'))
       return
     }
-    const min = Math.min(...items.map((i) => i.level))
-    for (const it of items) {
+    const stack: number[] = []
+    const seen = new Map<string, number>()
+    items.forEach((it, i) => {
+      while (stack.length && items[stack[stack.length - 1]].level >= it.level) stack.pop()
+      const parent = stack.length ? stack[stack.length - 1] : -1
+      this.outlineParents.push(parent)
+      const base = `${it.level}:${it.text}`
+      const n = seen.get(base) ?? 0
+      seen.set(base, n + 1)
+      this.outlineKeys.push(`${base}#${n}`)
+      const hasChildren = i + 1 < items.length && items[i + 1].level > it.level
+
       const row = document.createElement('div')
       row.className = 'row outline-row'
-      row.style.paddingLeft = `${10 + (it.level - min) * 14}px`
-      row.textContent = it.text
+      row.style.paddingLeft = `${4 + stack.length * 16}px`
       row.title = it.text
+      const twisty = document.createElement('span')
+      twisty.className = hasChildren ? 'twisty' : 'twisty leaf'
+      twisty.addEventListener('click', (e) => {
+        e.stopPropagation()
+        const key = this.outlineKeys[i]
+        if (this.outlineOpen.has(key)) this.outlineOpen.delete(key)
+        else this.outlineOpen.add(key)
+        this.paintOutline()
+      })
+      const text = document.createElement('span')
+      text.className = 'text'
+      text.textContent = it.text
+      row.append(twisty, text)
       row.addEventListener('click', () => this.hooks.jump(it.pos))
       this.outlineEl.append(row)
       this.outlineRows.push(row)
-    }
+      stack.push(i)
+    })
+    this.paintOutline()
   }
 
   async setFolder(folder: string | null) {

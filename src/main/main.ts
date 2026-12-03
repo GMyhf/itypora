@@ -40,7 +40,8 @@ interface Doc {
 
 const docs = new Map<number, Doc>()
 const BUILTIN_THEMES = [
-  ['system', '跟随系统'],
+  ['system', '跟随系统（Typora / 夜间）'],
+  ['typora', 'Typora'],
   ['light', '浅色'],
   ['dark', '深色'],
   ['github', 'GitHub'],
@@ -65,6 +66,7 @@ const focusedDoc = () => {
 function updateTitle(doc: Doc) {
   const name = doc.path ? path.basename(doc.path) : '未命名'
   doc.win.setTitle(`${doc.dirty ? '● ' : ''}${name}`)
+  send(doc, 'doc:title', name, doc.dirty)
   if (process.platform === 'darwin') {
     doc.win.setRepresentedFilename(doc.path ?? '')
     doc.win.setDocumentEdited(doc.dirty)
@@ -741,8 +743,12 @@ function applyNativeTheme(theme: string) {
   nativeTheme.themeSource = theme === 'system' ? 'system' : DARK_THEMES.has(theme) ? 'dark' : 'light'
 }
 
+/** 缩放按 10% 一档，范围 50%–200%（Typora 的做法） */
+const stepZoom = (dir: number) => Math.min(2, Math.max(0.5, Math.round((getSettings().zoom + dir * 0.1) * 10) / 10))
+
 async function applySettings(patch: Partial<Settings>) {
   const s = await patchSettings(patch)
+  if ('zoom' in patch) for (const d of docs.values()) d.win.webContents.setZoomFactor(s.zoom)
   if ('theme' in patch) applyNativeTheme(s.theme)
   if ('spellcheck' in patch) applySpellcheck(s.spellcheck)
   for (const d of docs.values()) send(d, 'settings:changed', s)
@@ -929,9 +935,9 @@ async function buildMenu() {
           ],
         },
         { type: 'separator' },
-        { role: 'resetZoom', label: '实际大小' },
-        { role: 'zoomIn', label: '放大' },
-        { role: 'zoomOut', label: '缩小' },
+        { label: '实际大小', accelerator: 'Shift+CmdOrCtrl+0', click: () => applySettings({ zoom: 1 }) },
+        { label: '放大', accelerator: 'Shift+CmdOrCtrl+=', click: () => applySettings({ zoom: stepZoom(1) }) },
+        { label: '缩小', accelerator: 'Shift+CmdOrCtrl+-', click: () => applySettings({ zoom: stepZoom(-1) }) },
         { role: 'togglefullscreen', label: '进入全屏' },
         { type: 'separator' },
         { role: 'toggleDevTools', label: '开发者工具' },
@@ -992,6 +998,7 @@ async function createWindow(init?: DocInit): Promise<Doc> {
   docs.set(id, doc)
 
   win.once('ready-to-show', () => win.show())
+  win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(getSettings().zoom))
   // 窗口标题由 updateTitle 管理，不让网页的 <title> 覆盖成“iTypora”
   win.on('page-title-updated', (e) => e.preventDefault())
   let boundsTimer: NodeJS.Timeout | undefined

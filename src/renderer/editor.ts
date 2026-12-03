@@ -22,6 +22,8 @@ import { renderMermaid } from './mermaid'
 import { calloutPlugin, findPlugin, focusPlugin, imagePastePlugin } from './plugins'
 import { CalloutType, unescapeCallouts } from '../main/callout'
 import { TextSelection } from '@milkdown/kit/prose/state'
+import { syntaxHighlighting } from '@codemirror/language'
+import { classHighlighter } from '@lezer/highlight'
 
 export interface EditorHooks {
   /** 内容有变化（用户编辑，不含程序性载入） */
@@ -75,6 +77,8 @@ export class Editor {
         root: this.root,
         defaultValue: markdown,
         featureConfigs: {
+          // 代码高亮只输出 tok-* 类名，配色交给各主题的 CSS（Typora 主题用 CodeMirror 经典配色）
+          [Crepe.Feature.CodeMirror]: { theme: syntaxHighlighting(classHighlighter) },
           [Crepe.Feature.ImageBlock]: {
             onUpload: (f) => this.hooks.upload(f),
             inlineOnUpload: (f) => this.hooks.upload(f),

@@ -6,7 +6,7 @@
     <title>iTypora</title>
   </head>
   <body>
-    <div id="drag"></div>
+    <div id="drag"><span id="titlebar"></span></div>
     <div id="shell">
       <aside id="sidebar" hidden data-tab="outline">
         <div class="tabs">
@@ -57,7 +57,7 @@
         <h3>偏好设置</h3>
         <label>主题 <select id="pref-theme"></select></label>
         <label>字号 <input id="pref-font-size" type="number" min="12" max="28" /></label>
-        <label>正文宽度 <input id="pref-line-width" type="number" min="480" max="1600" step="20" /></label>
+        <label>正文宽度 <input id="pref-line-width" type="number" min="0" max="1600" step="20" title="0 为自动，随窗口变宽" /></label>
         <label>字体 <input id="pref-font-family" placeholder="留空使用默认字体" /></label>
         <label>图床 <select id="pref-uploader"><option value="none">不使用（保存到本地）</option><option value="picgo">PicGo 应用（HTTP 服务）</option><option value="command">自定义命令</option></select></label>
         <label id="row-picgo" hidden>PicGo 地址 <input id="pref-picgo-url" placeholder="http://127.0.0.1:36677/upload" /></label>

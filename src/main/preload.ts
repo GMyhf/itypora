@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
-const EVENTS = ['file:open', 'file:request-save', 'cmd', 'settings:changed', 'folder:set', 'doc:path']
+const EVENTS = ['file:open', 'file:request-save', 'cmd', 'settings:changed', 'folder:set', 'doc:path', 'doc:title']
 
 const invoke = (ch: string, ...a: unknown[]) => ipcRenderer.invoke(ch, ...a)
 

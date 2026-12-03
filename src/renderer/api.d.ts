@@ -59,6 +59,7 @@ export interface SlideDeck {
 export interface Api {
   on(channel: 'file:open', cb: (f: FileInfo) => void): void
   on(channel: 'file:request-save', cb: (saveAs: boolean, silent: boolean) => void): void
+  on(channel: 'doc:title', cb: (name: string, dirty: boolean) => void): void
   on(channel: 'cmd', cb: (name: string, arg?: unknown) => void): void
   on(channel: 'settings:changed', cb: (s: Settings) => void): void
   on(channel: 'folder:set', cb: (folder: string) => void): void
