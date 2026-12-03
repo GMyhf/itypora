@@ -12,7 +12,8 @@
     "dist": "npm run build && electron-builder --mac && node scripts/check-katex-fonts.js",
     "test": "vitest run",
     "test:smoke": "xvfb-run -a sh -c 'node tests/smoke.mjs \"$0\" && node tests/smoke-features.mjs \"$0\"'",
-    "check:fonts": "node scripts/check-katex-fonts.js"
+    "check:fonts": "node scripts/check-katex-fonts.js",
+    "dist:win": "npm run build && electron-builder --win && node scripts/check-katex-fonts.js"
   },
   "build": {
     "appId": "com.hongfei.itypora",
@@ -51,6 +52,24 @@
     ],
     "dmg": {
       "format": "UDBZ"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "iTypora-${version}-x64-setup.${ext}",
+      "shortcutName": "iTypora"
     }
   },
   "devDependencies": {

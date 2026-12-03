@@ -3,7 +3,7 @@
   --auto-line-width: 820px;
   --line-width: var(--auto-line-width);
   --sidebar-width: 240px;
-  --font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', sans-serif;
   --page-bg: #ffffff;
   --chrome-bg: #f6f6f6;
   --chrome-fg: #333;

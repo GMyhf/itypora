@@ -76,7 +76,7 @@ export function fuzzyScore(query: string, target: string): number {
   const q = query.toLowerCase().replace(/\s+/g, '')
   if (!q) return 0
   const t = target.toLowerCase()
-  const nameStart = target.lastIndexOf('/') + 1
+  const nameStart = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\')) + 1
   let score = 0
   let ti = 0
   let prev = -2
@@ -85,7 +85,7 @@ export function fuzzyScore(query: string, target: string): number {
     if (i === -1) return -1
     let s = 1
     if (i === prev + 1) s += 5
-    if (i === 0 || i === nameStart || /[\s/_\-.]/.test(t[i - 1])) s += 3
+    if (i === 0 || i === nameStart || /[\s/\\_\-.]/.test(t[i - 1])) s += 3
     if (i >= nameStart) s += 2
     score += s
     prev = i

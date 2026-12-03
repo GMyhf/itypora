@@ -15,7 +15,7 @@
   --chrome-fg: #333;
   --chrome-muted: #777;
   --accent: #4183c4;
-  --font-family: 'Open Sans', 'Clear Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI Emoji', 'SF Pro', 'PingFang SC', sans-serif;
+  --font-family: 'Open Sans', 'Clear Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI Emoji', 'SF Pro', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --code-font: 'Lucida Console', Consolas, Courier, monospace;
   /* 正文宽度：与 Typora 一样随窗口变宽（设置里的“正文宽度”为 0 时生效） */
   --auto-line-width: 860px;

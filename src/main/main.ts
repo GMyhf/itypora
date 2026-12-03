@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, Me
 import { promises as fs, watch, FSWatcher } from 'fs'
 import { randomUUID } from 'crypto'
 import path from 'path'
-import { fileURLToPath } from 'url'
+import { fileURLToPath, pathToFileURL } from 'url'
 import { writeFileAtomic } from './atomic'
 import { renderDocxBuiltin } from './docx'
 import { renderWechat } from './wechat'
@@ -628,7 +628,7 @@ async function storeImage(doc: Doc, bytes: Uint8Array, ext: string): Promise<str
   await fs.mkdir(tmpImageDir(), { recursive: true })
   const file = path.join(tmpImageDir(), name)
   await fs.writeFile(file, bytes)
-  return 'file://' + file.split('/').map(encodeURIComponent).join('/')
+  return pathToFileURL(file).toString()
 }
 
 ipcMain.handle('image:save', async (e, bytes: Uint8Array, ext: string) => {
@@ -832,6 +832,15 @@ async function buildMenu() {
         },
         { type: 'separator' },
         { role: 'close', label: '关闭窗口' },
+        // macOS 的这几项在应用菜单里
+        ...(process.platform === 'darwin'
+          ? []
+          : ([
+              { type: 'separator' },
+              item('偏好设置…', 'Ctrl+,', 'preferences'),
+              { type: 'separator' },
+              { role: 'quit', label: '退出' },
+            ] as MenuItemConstructorOptions[])),
       ],
     },
     {
@@ -944,6 +953,17 @@ async function buildMenu() {
       ],
     },
     { role: 'windowMenu', label: '窗口' },
+    ...(process.platform === 'darwin'
+      ? []
+      : ([
+          {
+            label: '帮助',
+            submenu: [
+              { label: '检查更新…', click: () => checkForUpdates(true, appVersion, BrowserWindow.getFocusedWindow()) },
+              { role: 'about', label: '关于 iTypora' },
+            ],
+          },
+        ] as MenuItemConstructorOptions[])),
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
@@ -1075,6 +1095,8 @@ async function createWindow(init?: DocInit): Promise<Doc> {
     unwatch(doc)
     removeRecovery(doc)
     docs.delete(id)
+    // Windows：关掉最后一个窗口即退出，记下它以便下次启动时重新打开
+    if (!docs.size && process.platform !== 'darwin') lastClosed = doc.path
   })
 
   if (doc.path) startWatch(doc)
@@ -1153,6 +1175,24 @@ async function cleanOldTmpImages() {
 
 const pendingOpen: string[] = []
 let appReady = false
+let lastClosed: string | null = null
+
+// Windows：双击另一个 .md 时交给已运行的实例打开，而不是再起一个进程
+if (process.platform !== 'darwin') {
+  if (!app.requestSingleInstanceLock()) app.exit(0)
+  app.on('second-instance', (_e, argv, cwd) => {
+    const files = argv.slice(1).filter((a) => !a.startsWith('-') && isMd(a)).map((f) => path.resolve(cwd, f))
+    if (!appReady) return void pendingOpen.push(...files)
+    for (const f of files) openFileSmart(f)
+    if (!files.length) {
+      const w = BrowserWindow.getAllWindows()[0]
+      if (w) {
+        if (w.isMinimized()) w.restore()
+        w.focus()
+      } else createWindow()
+    }
+  })
+}
 
 app.on('open-file', (e, file) => {
   e.preventDefault()
@@ -1200,7 +1240,8 @@ app.on('before-quit', (e) => {
   // 有窗口要先保存时退出会被打断再继续，只在第一次记录会话（那时窗口都还在）
   if (!quitting) {
     quitting = true
-    setSessionFiles([...docs.values()].map((d) => d.path).filter((p): p is string => !!p))
+    const open = [...docs.values()].map((d) => d.path).filter((p): p is string => !!p)
+    setSessionFiles(open.length || !lastClosed ? open : [lastClosed])
   }
   // 会话是异步原子写入，Electron 退出时不会等它；先拦下退出，写完再继续
   if (!sessionFlushed) {

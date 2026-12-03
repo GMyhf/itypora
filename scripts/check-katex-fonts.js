@@ -1,5 +1,5 @@
 // 打包后检查 KaTeX 字体是否都进了安装包：缺了的话公式会退回系统默认字体，开发模式下看不出来。
-// 用法：node scripts/check-katex-fonts.js [release 目录或 .app 路径]，默认找 release/ 下所有 .app
+// 用法：node scripts/check-katex-fonts.js [release 目录或 .app 路径]，默认找 release/ 下所有 .app 与 Windows 的 win-unpacked
 const fs = require('fs')
 const path = require('path')
 const asar = require('@electron/asar')
@@ -12,14 +12,14 @@ function findApps(target) {
   const out = []
   for (const name of fs.existsSync(target) ? fs.readdirSync(target) : []) {
     const full = path.join(target, name)
-    if (name.endsWith('.app')) out.push(full)
+    if (name.endsWith('.app') || /^win.*unpacked$/.test(name)) out.push(full)
     else if (fs.statSync(full).isDirectory() && /^mac/.test(name)) out.push(...findApps(full))
   }
   return out
 }
 
 function check(app) {
-  const archive = path.join(app, 'Contents', 'Resources', 'app.asar')
+  const archive = app.endsWith('.app') ? path.join(app, 'Contents', 'Resources', 'app.asar') : path.join(app, 'resources', 'app.asar')
   if (!fs.existsSync(archive)) return [`找不到 ${archive}`]
   const files = asar.listPackage(archive).map((f) => f.replace(/\\/g, '/'))
   const problems = []

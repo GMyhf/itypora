@@ -96,7 +96,7 @@ md.renderer.rules.fence = (tokens, i, options, env, self) => {
 }
 
 const CSS = `
-body{font:16px/1.7 -apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;color:#24292f;max-width:820px;margin:40px auto;padding:0 24px}
+body{font:16px/1.7 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei','Helvetica Neue',sans-serif;color:#24292f;max-width:820px;margin:40px auto;padding:0 24px}
 h1,h2{border-bottom:1px solid #d8dee4;padding-bottom:.3em}
 code{background:#f3f4f6;padding:.15em .35em;border-radius:4px;font-family:Menlo,Monaco,monospace;font-size:.9em}
 pre{background:#f6f8fa;padding:14px 16px;border-radius:6px;overflow:auto}pre code{background:none;padding:0}
@@ -223,7 +223,7 @@ export async function renderPdf(markdown: string, title: string, baseDir: string
   const tmp = path.join(os.tmpdir(), `itypora-${Date.now()}.html`)
   await fs.writeFile(tmp, await renderHtml(markdown, title, baseDir, { toc: false, imageAlign: o.imageAlign, diagrams: o.diagrams }), 'utf8')
   const win = new BrowserWindow({ show: false })
-  const style = 'font-size:9px;width:100%;margin:0 24px;color:#666;font-family:-apple-system,PingFang SC,sans-serif'
+  const style = 'font-size:9px;width:100%;margin:0 24px;color:#666;font-family:-apple-system,PingFang SC,Microsoft YaHei,sans-serif'
   const show = !!(o.header || o.footer || o.pageNumbers)
   // 页脚里已经自己写了 {page} 就不再追加页码
   const pages = o.pageNumbers && !/\{page\}/.test(o.header + o.footer) ? '{page} / {total}' : ''

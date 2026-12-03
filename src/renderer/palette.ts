@@ -1,5 +1,7 @@
 import { fuzzyScore } from '../main/textsearch'
 
+const lastSep = (p: string) => Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+
 /** 快速打开（⌘P）：在当前文件夹与最近打开的文件里模糊查找文件名 */
 export class Palette {
   private el = document.getElementById('palette')!
@@ -30,7 +32,7 @@ export class Palette {
   async show(folder: string | null, current: string | null, onClose: () => void) {
     this.onClose = onClose
     const { recent, files } = await window.api.listFiles(folder)
-    const rel = (p: string) => (folder && p.startsWith(folder + '/') ? p.slice(folder.length + 1) : p.replace(/^\/Users\/[^/]+/, '~'))
+    const rel = (p: string) => (folder && (p.startsWith(folder + '/') || p.startsWith(folder + '\\')) ? p.slice(folder.length + 1) : p.replace(/^\/Users\/[^/]+/, '~'))
     const seen = new Set<string>()
     this.items = []
     for (const p of [...recent, ...files]) {
@@ -78,10 +80,10 @@ export class Palette {
       row.className = 'palette-row' + (i === this.selected ? ' selected' : '')
       const name = document.createElement('span')
       name.className = 'palette-name'
-      name.textContent = it.label.slice(it.label.lastIndexOf('/') + 1)
+      name.textContent = it.label.slice(lastSep(it.label) + 1)
       const dir = document.createElement('span')
       dir.className = 'palette-dir'
-      dir.textContent = it.label.includes('/') ? it.label.slice(0, it.label.lastIndexOf('/')) : ''
+      dir.textContent = lastSep(it.label) >= 0 ? it.label.slice(0, lastSep(it.label)) : ''
       row.append(name, dir)
       if (it.recent) {
         const tag = document.createElement('span')

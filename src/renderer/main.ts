@@ -122,7 +122,7 @@ async function load(info: FileInfo) {
   if (sourceMode) setSourceMode(false, false)
   closeFind()
   currentPath = info.path
-  $('titlebar').textContent = info.path ? info.path.slice(info.path.lastIndexOf('/') + 1) : '未命名'
+  $('titlebar').textContent = info.path ? info.path.slice(Math.max(info.path.lastIndexOf('/'), info.path.lastIndexOf('\\')) + 1) : '未命名'
   editor.baseUrl = info.baseUrl
   await editor.load(info.content)
   resetBaseline(info.content)

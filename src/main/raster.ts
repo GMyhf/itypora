@@ -28,7 +28,7 @@ export async function rasterize(snippets: string[], css: string): Promise<(Raste
   const tmp = path.join(os.tmpdir(), `itypora-raster-${Date.now()}.html`)
   const page = `<!doctype html><html><head><meta charset="utf-8"><style>${css}
 html,body{margin:0;background:#fff;color:#1f2328}
-#box{position:absolute;left:0;top:0;display:inline-block;padding:2px 3px;zoom:${SCALE};white-space:nowrap;font:16px/1.4 -apple-system,'PingFang SC',sans-serif}
+#box{position:absolute;left:0;top:0;display:inline-block;padding:2px 3px;zoom:${SCALE};white-space:nowrap;font:16px/1.4 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif}
 #box .katex-display{margin:0}
 </style></head><body><div id="box"></div></body></html>`
   await fs.writeFile(tmp, page, 'utf8')

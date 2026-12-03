@@ -13,8 +13,10 @@ export interface SidebarHooks {
   toast(message: string, action?: { label: string; run: () => void }): void
 }
 
-const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1)
-const dirname = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/'
+// 路径分隔符：macOS 为 /，Windows 为 \（也可能混用 /）
+const lastSep = (p: string) => Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+const basename = (p: string) => p.slice(lastSep(p) + 1)
+const dirname = (p: string) => p.slice(0, lastSep(p)) || '/'
 
 export class Sidebar {
   private el = document.getElementById('sidebar')!

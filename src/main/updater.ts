@@ -51,7 +51,8 @@ export async function checkForUpdates(manual: boolean, current: string, win?: Br
     return
   }
   const notes = (rel.body ?? '').trim()
-  const dmg = rel.assets?.find((a) => a.name.endsWith('.dmg'))
+  // 按平台挑安装包：macOS 用 dmg，Windows 用 exe 安装程序
+  const dmg = rel.assets?.find((a) => a.name.endsWith(process.platform === 'win32' ? '.exe' : '.dmg'))
   const r = await opts({
     type: 'info',
     message: `发现新版本 ${latest.replace(/^v/, '')}`,
