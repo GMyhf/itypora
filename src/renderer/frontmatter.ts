@@ -58,6 +58,21 @@ const frontMatterKeys = $prose(
   () =>
     new Plugin({
       key: new PluginKey('itypora-front-matter'),
+      /** 拖动块、用“+”插入等把内容放到了 Front Matter 上面：它不在文首就失效了，移回去 */
+      appendTransaction(trs, _old, state) {
+        if (!trs.some((t) => t.docChanged)) return null
+        let at = -1
+        state.doc.forEach((node, pos) => {
+          if (at < 0 && node.type.name === 'front_matter') at = pos
+        })
+        if (at <= 0) return null
+        const node = state.doc.nodeAt(at)!
+        const { $head } = state.selection
+        // 光标在块里面（刚拖完它自己）时，跟着它走
+        const inside = $head.pos > at && $head.pos < at + node.nodeSize ? $head.pos - at : 0
+        const tr = state.tr.delete(at, at + node.nodeSize).insert(0, node)
+        return inside ? tr.setSelection(TextSelection.create(tr.doc, inside)) : tr
+      },
       props: {
         handleKeyDown(view, e) {
           const { $from, empty } = view.state.selection

@@ -4,17 +4,18 @@ import { randomUUID } from 'crypto'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { writeFileAtomic } from './atomic'
-import { decodeText, encodeText, encodingLabel, FileEncoding, readText, UTF8 } from './encoding'
+import { chooseEncoding, decodeChosen, decodeTextAs, encodeText, Encoding, encodingLabel, ENCODINGS, FileEncoding, UTF8 } from './encoding'
 import { renderDocxBuiltin } from './docx'
 import { History } from './history'
 import { renderWechat } from './wechat'
-import { checkForUpdates, scheduleUpdateCheck } from './updater'
+import { cancelInstall, checkForUpdates, installIfPending, scheduleUpdateCheck } from './updater'
 import { renderBody, renderDocx, renderHtml, renderPdf } from './export'
 import { splitSlides } from './slides'
+import { isImage, mentions, searchable } from './imageclean'
 import { assetsDirName, docBaseUrl, findTempImages, relativeAssetRef } from './paths'
 import { uploadEnabled, uploadFile, uploadLocalImages } from './uploader'
 import { getSettings, loadSettings, patchSettings, Settings } from './settings'
-import { addRecent, flushSession, getBounds, getRecent, getScroll, getSessionFiles, loadSession, removeRecent, setBounds, setScroll, setSessionFiles } from './session'
+import { addRecent, flushSession, getBounds, getEncoding, getFolds, getRecent, getScroll, getSessionFiles, loadSession, moveEntries, removeRecent, setBounds, setEncoding, setFolds, setScroll, setSessionFiles } from './session'
 import { buildMatcher, FindOptions, searchLines } from './textsearch'
 
 interface DocInit {
@@ -32,6 +33,8 @@ interface Doc {
   lastContent: string | null
   /** 文件的编码，保存时按它写回 */
   encoding: FileEncoding
+  /** 正在转换编码：下一次保存改用它 */
+  convertTo: FileEncoding | null
   /** 磁盘上的内容是本应用写下的（否则是打开时就有的，或外部改的） */
   ownWrite: boolean
   /** 磁盘上这份内容值得留底（手动保存过、打开时就有、外部改的），下次覆盖前一定进历史版本 */
@@ -63,6 +66,9 @@ const tmpImageDir = () => path.join(app.getPath('userData'), 'tmp-images')
 const themeDir = () => path.join(app.getPath('userData'), 'themes')
 const history = new History(() => path.join(app.getPath('userData'), 'history'))
 const isMd = (f: string) => /\.(md|markdown|mdown|txt)$/i.test(f)
+
+/** 读文本文件：自动识别编码，用户指定过的按指定的来 */
+const readText = async (file: string) => decodeChosen(await fs.readFile(file), getEncoding(file))
 
 const docOf = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => docs.get(e.sender.id)
 const focusedDoc = () => {
@@ -226,7 +232,8 @@ function fileInfo(doc: Doc, content: string, reload = false) {
     scroll: doc.path && !reload ? getScroll(doc.path) : 0,
     folder: doc.folder,
     baseUrl: doc.path ? docBaseUrl(doc.path) : null,
-    encoding: encodingLabel(doc.encoding),
+    encoding: doc.path ? encodingLabel(doc.encoding) : '',
+    folds: doc.path ? getFolds(doc.path) : [],
   }
 }
 
@@ -354,6 +361,13 @@ async function migrateImages(content: string, doc: Doc, oldPath: string | null):
   return content
 }
 
+/** 刚写下的内容如果下次会被认错编码（短文件常见），现在就记住正确的 */
+function rememberEncoding(file: string, bytes: Buffer, content: string, name: Encoding) {
+  if (name !== 'utf8') {
+    if (decodeChosen(bytes, getEncoding(file)).text !== content) setEncoding(file, chooseEncoding(bytes, name))
+  } else if (getEncoding(file)?.overUtf8) setEncoding(file, undefined) // 已转成 UTF-8，原来的指定作废
+}
+
 /** 保存成功时返回实际写入的内容（图片迁移可能改写了引用），失败或取消返回 null */
 async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boolean): Promise<string | null> {
   const oldPath = doc.path
@@ -387,17 +401,18 @@ async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boole
   let bytes: Buffer
   try {
     content = await migrateImages(content, doc, oldPath)
-    const out = encodeText(content, doc.encoding)
+    const out = encodeText(content, doc.convertTo ?? doc.encoding)
     bytes = out.bytes
     await keepHistory(doc.path, bytes, saveAs || doc.keepNext || doc.encoding.lossy)
     await writeFileAtomic(doc.path, bytes)
     doc.encoding = out.encoding
+    rememberEncoding(doc.path, bytes, content, out.encoding.name)
   } catch (err) {
     doc.path = oldPath
     dialog.showErrorBox('保存失败', String(err))
     return null
   }
-  doc.lastContent = decodeText(bytes).text // 与之后从磁盘读到的一致，避免误判为外部修改
+  doc.lastContent = decodeChosen(bytes, getEncoding(doc.path)).text // 与之后从磁盘读到的一致，避免误判为外部修改
   doc.ownWrite = true
   doc.keepNext = !silent // 手动保存是用户认可的一版
   doc.dirty = false
@@ -409,6 +424,83 @@ async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boole
   send(doc, 'doc:path', { path: doc.path, baseUrl: docBaseUrl(doc.path), folder: doc.folder, encoding: encodingLabel(doc.encoding) })
   return content
 }
+
+// ---------- 手动选择编码 ----------
+
+/** 自动识别认错时，按用户指定的编码重新读一遍磁盘上的文件 */
+async function reopenWith(doc: Doc, name: Encoding) {
+  if (!doc.path || doc.askingExternal) return
+  const file = doc.path
+  // 询问期间不写盘：弹窗使窗口失焦会触发自动保存，把认错的内容写回去
+  doc.askingExternal = true
+  let go = true
+  try {
+    const bytes = await fs.readFile(file)
+    const lossy = decodeTextAs(bytes, name).encoding.lossy
+    const label = ENCODINGS.find(([n]) => n === name)![1]
+    if (lossy || doc.dirty) {
+      const r = await dialog.showMessageBox(doc.win, {
+        type: 'warning',
+        message: lossy ? `这个文件不是有效的 ${label} 文本` : `用 ${label} 重新打开？`,
+        detail: [lossy && '有些字节无法识别，会显示为“�”，也不会自动保存。', doc.dirty && '尚未保存的改动会丢失。'].filter(Boolean).join('\n'),
+        buttons: ['重新打开', '取消'],
+        defaultId: lossy ? 1 : 0,
+        cancelId: 1,
+      })
+      go = r.response === 0
+    }
+    if (go && !doc.win.isDestroyed() && doc.path === file) {
+      const now = await fs.readFile(file)
+      setEncoding(file, chooseEncoding(now, name))
+      const { text, encoding } = decodeTextAs(now, name)
+      Object.assign(doc, { lastContent: text, encoding, dirty: false, ownWrite: false, keepNext: true })
+      updateTitle(doc)
+      send(doc, 'file:open', fileInfo(doc, text, true))
+    }
+  } catch (err) {
+    dialog.showErrorBox('无法重新打开', String(err))
+  } finally {
+    doc.askingExternal = false
+  }
+  if (!go && doc.dirty && getSettings().autoSave) await requestSave(doc, false, true)
+}
+
+async function convertToUtf8(doc: Doc) {
+  if (!doc.path || doc.encoding.lossy) return
+  doc.convertTo = { ...UTF8 }
+  doc.keepNext = true // 转换前的原始字节留进历史版本
+  try {
+    await requestSave(doc, false, false)
+  } finally {
+    doc.convertTo = null
+  }
+}
+
+function encodingItems(doc: Doc | undefined): MenuItemConstructorOptions[] {
+  const e = doc?.path ? doc.encoding : null
+  return [
+    {
+      label: '用其他编码重新打开',
+      enabled: !!e,
+      submenu: ENCODINGS.map(([name, label]) => ({
+        label,
+        type: 'checkbox' as const,
+        checked: !!e && !e.lossy && e.name === name,
+        click: () => doc && reopenWith(doc, name),
+      })),
+    },
+    {
+      label: '转换为 UTF-8',
+      enabled: !!e && !e.lossy && (e.name !== 'utf8' || e.bom),
+      click: () => doc && convertToUtf8(doc),
+    },
+  ]
+}
+
+ipcMain.on('encoding:menu', (e) => {
+  const doc = docOf(e)
+  if (doc?.path) Menu.buildFromTemplate(encodingItems(doc)).popup({ window: doc.win })
+})
 
 // ---------- IPC ----------
 
@@ -443,6 +535,11 @@ ipcMain.on('doc:dirty', (e, dirty: boolean) => {
 ipcMain.on('doc:scroll', (e, top: number) => {
   const doc = docOf(e)
   if (doc?.path) setScroll(doc.path, top)
+})
+
+ipcMain.on('doc:folds', (e, keys: string[]) => {
+  const doc = docOf(e)
+  if (doc?.path) setFolds(doc.path, keys)
 })
 
 ipcMain.on('doc:recovery', (e, content: string) => {
@@ -580,6 +677,7 @@ function pushFileOp(op: FileOp) {
 /** 文件或文件夹改名后，打开着的相关文档跟着改路径 */
 function retargetDocs(from: string, to: string) {
   history.move(from, to).catch(() => {})
+  moveEntries(from, to)
   for (const d of docs.values()) {
     if (!d.path || (d.path !== from && !isUnder(d.path, from))) continue
     removeRecent(d.path)
@@ -666,7 +764,8 @@ ipcMain.handle('fs:rename', async (_e, file: string, name: string) => {
   return target
 })
 
-ipcMain.handle('fs:trash', async (_e, file: string) => {
+/** 移到废纸篓并留备份，返回撤销所需的操作；太大没法备份时返回 null */
+async function trashWithBackup(file: string): Promise<Pick<FileOp, 'undo' | 'drop'> | null> {
   // 先在应用数据目录留一份备份（废纸篓没有“放回原处”的接口），撤销时从备份拷回
   let backup: string | null = null
   if (await sizeWithin(file, 200 * 1024 * 1024)) {
@@ -684,17 +783,99 @@ ipcMain.handle('fs:trash', async (_e, file: string) => {
     dropBackup()
     throw err
   }
-  detachDocs(file)
-  if (!backup) return
-  pushFileOp({
-    label: `删除“${path.basename(file)}”`,
+  if (!backup) return null
+  return {
     undo: async () => {
       if (await exists(file)) throw new Error(`“${path.basename(file)}”已存在`)
       await fs.cp(backup!, file, { recursive: true })
       dropBackup()
     },
     drop: dropBackup,
-  })
+  }
+}
+
+ipcMain.handle('fs:trash', async (_e, file: string) => {
+  const op = await trashWithBackup(file)
+  detachDocs(file)
+  if (op) pushFileOp({ label: `删除“${path.basename(file)}”`, ...op })
+})
+
+// ---------- 清理未使用的图片 ----------
+
+/** 图片目录里没有被引用的图片。宁可漏掉也不误删：文件名只要在任何相关文本里出现过就算用到 */
+async function unusedImages(doc: Doc, markdown: string) {
+  const file = doc.path!
+  const dir = path.join(path.dirname(file), assetsDirName(file))
+  const names = (await fs.readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isFile() && isImage(d.name)).map((d) => d.name)
+  if (!names.length) return { images: [], partial: false }
+  let left = new Set(names)
+  const drop = (text: string) => {
+    const hay = searchable(text)
+    left = new Set([...left].filter((n) => !mentions(hay, n)))
+  }
+  drop(markdown)
+  // 其他文档也可能引用这里的图片：检查打开着的，以及所在文件夹（侧边栏的文件夹更大时用它）里的全部文档
+  for (const d of docs.values()) if (d.lastContent !== null) drop(d.lastContent)
+  const LIMIT = 5000
+  const others = await walkMarkdown(doc.folder && isUnder(file, doc.folder) ? doc.folder : path.dirname(file), LIMIT)
+  let partial = others.length >= LIMIT
+  for (const f of others) {
+    if (!left.size) break
+    try {
+      drop((await readText(f)).text)
+    } catch {
+      partial = true
+    }
+  }
+  // 只有历史版本用到的：列出来但默认不选
+  const versions = left.size ? await history.list(file) : []
+  const old: ReturnType<typeof searchable>[] = []
+  for (const v of versions) old.push(searchable(decodeChosen(await history.read(file, v.id), getEncoding(file)).text))
+  const images = await Promise.all(
+    [...left].sort().map(async (name) => {
+      const full = path.join(dir, name)
+      return { name, url: pathToFileURL(full).toString(), size: (await fs.stat(full)).size, inHistory: old.some((h) => mentions(h, name)) }
+    }),
+  )
+  return { images, partial }
+}
+
+ipcMain.handle('images:unused', async (e, markdown: string) => {
+  const doc = docOf(e)
+  return doc?.path ? unusedImages(doc, markdown) : null
+})
+
+ipcMain.handle('images:trash', async (e, names: string[], markdown: string) => {
+  const doc = docOf(e)
+  if (!doc?.path) return 0
+  const dir = path.join(path.dirname(doc.path), assetsDirName(doc.path))
+  // 面板开着的时候情况可能变了，动手前重新核对一遍
+  const still = new Set((await unusedImages(doc, markdown)).images.map((i) => i.name))
+  const ops: Pick<FileOp, 'undo' | 'drop'>[] = []
+  let done = 0
+  let error = ''
+  for (const name of names.filter((n) => still.has(n))) {
+    try {
+      const op = await trashWithBackup(path.join(dir, name))
+      if (op) ops.push(op)
+      done++
+    } catch (err) {
+      error = String((err as Error).message ?? err)
+    }
+  }
+  if (ops.length) {
+    pushFileOp({
+      label: `清理 ${ops.length} 张图片`,
+      undo: async () => {
+        // 一张放不回去不影响其他的
+        const failed = (await Promise.allSettled(ops.map((op) => op.undo()))).find((r) => r.status === 'rejected')
+        if (failed) throw (failed as PromiseRejectedResult).reason
+      },
+      drop: () => ops.forEach((op) => op.drop?.()),
+    })
+  }
+  if (error) dialog.showErrorBox('有图片没能移到废纸篓', error)
+  return done
 })
 
 ipcMain.handle('fs:undo-label', () => fileOps.at(-1)?.label ?? null)
@@ -818,7 +999,8 @@ ipcMain.handle('history:list', async (e) => {
 })
 
 ipcMain.handle('history:read', async (e, id: string) => {
-  const { text, encoding } = decodeText(await history.read(docOf(e)!.path!, id))
+  const file = docOf(e)!.path!
+  const { text, encoding } = decodeChosen(await history.read(file, id), getEncoding(file))
   return { text, lossy: encoding.lossy }
 })
 
@@ -827,7 +1009,7 @@ ipcMain.handle('history:restore', async (e, id: string, current: string) => {
   const doc = docOf(e)
   if (!doc?.path) return null
   try {
-    const { text } = decodeText(await history.read(doc.path, id))
+    const { text } = decodeChosen(await history.read(doc.path, id), getEncoding(doc.path))
     await history.add(doc.path, encodeText(current, doc.encoding).bytes, Date.now(), true)
     doc.keepNext = true
     return text
@@ -988,6 +1170,8 @@ async function buildMenu() {
         item('保存', 'CmdOrCtrl+S', 'save'),
         item('另存为…', 'CmdOrCtrl+Shift+S', 'save-as'),
         item('历史版本…', 'Shift+CmdOrCtrl+H', 'history'),
+        item('文件编码…', undefined, 'encoding-menu'),
+        item('清理未使用的图片…', undefined, 'clean-images'),
         { type: 'separator' },
         {
           label: '导出',
@@ -1177,6 +1361,7 @@ async function createWindow(init?: DocInit): Promise<Doc> {
     folder: init?.path ? path.dirname(init.path) : getSettings().lastFolder,
     lastContent: init?.path ? init.content ?? null : null,
     encoding,
+    convertTo: null,
     ownWrite: false,
     keepNext: true,
     watcher: null,
@@ -1261,7 +1446,10 @@ async function createWindow(init?: DocInit): Promise<Doc> {
         win.close()
         // 关闭被拦下时退出也被取消了，处理完后继续退出
         if (quitting) app.quit()
-      } else quitting = sessionFlushed = false // 用户取消，退出作罢
+      } else {
+        quitting = sessionFlushed = false // 用户取消，退出作罢
+        cancelInstall()
+      }
     })
   })
   win.on('closed', () => {
@@ -1426,5 +1614,8 @@ app.on('before-quit', (e) => {
     })
   }
 })
+
+// 到这里窗口都已保存并关闭，可以放心启动更新的安装程序
+app.on('will-quit', installIfPending)
 
 app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())

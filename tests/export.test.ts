@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'url'
 import { describe, expect, it } from 'vitest'
-import { headerFooterHtml, renderBody, renderHtml } from '../src/main/export'
+import { headerFooterHtml, pandocSource, renderBody, renderHtml } from '../src/main/export'
 
 describe('headerFooterHtml', () => {
   it('不含 | 时居中，并替换页码占位符', () => {
@@ -86,5 +86,19 @@ describe('页内链接', () => {
     expect(html).toContain(`<base href="${pathToFileURL('/docs')}/">`)
     expect(html).toContain(`href="${pathToFileURL('/out/a.html')}#fn1"`)
     expect(html).toContain(`href="${pathToFileURL('/out/a.html')}#甲"`)
+  })
+})
+
+describe('交给 pandoc 的内容', () => {
+  it('去掉 Front Matter（带冒号的标题会让 pandoc 直接报错）', () => {
+    expect(pandocSource('---\ntitle: 副题: 带冒号\n---\n\n正文').text.trim()).toBe('正文')
+  })
+  it('提示块换成带标题的引用，[TOC] 换成目录', () => {
+    const r = pandocSource('[TOC]\n\n> [!NOTE]\n> 内容')
+    expect(r).toEqual({ text: '\n> **说明**\n>\n> 内容', toc: true })
+  })
+  it('代码块里的原样保留', () => {
+    const md = '````\n```\n[TOC]\n> [!NOTE]\n````'
+    expect(pandocSource(md)).toEqual({ text: md, toc: false })
   })
 })

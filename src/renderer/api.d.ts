@@ -13,8 +13,10 @@ export interface FileInfo {
   folder: string | null
   baseUrl: string | null
   dirty?: boolean
-  /** 状态栏显示的编码（普通 UTF-8 为空） */
+  /** 状态栏显示的编码（未命名文档为空） */
   encoding?: string
+  /** 上次折叠着的标题 */
+  folds?: string[]
 }
 
 export interface Settings {
@@ -49,6 +51,12 @@ export interface Settings {
 export interface SearchResult {
   path: string
   hits: { line: number; text: string; start: number; end: number }[]
+}
+
+export interface UnusedImages {
+  images: { name: string; url: string; size: number; inHistory: boolean }[]
+  /** 同一文件夹里的文档太多，没有全部检查 */
+  partial: boolean
 }
 
 export interface SlideDeck {
@@ -107,6 +115,13 @@ export interface Api {
   historyRestore(id: string, current: string): Promise<string | null>
   historyExport(id: string): Promise<boolean>
   historyClear(): Promise<boolean>
+  setFolds(keys: string[]): void
+  /** 弹出“用其他编码重新打开 / 转换为 UTF-8”菜单 */
+  encodingMenu(): void
+  /** 图片目录里没有被引用的图片；未命名文档返回 null */
+  unusedImages(markdown: string): Promise<UnusedImages | null>
+  /** 移到废纸篓（可撤销），返回移走的数量 */
+  trashImages(names: string[], markdown: string): Promise<number>
   pathForFile(f: File): string
 }
 

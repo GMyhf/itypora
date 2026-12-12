@@ -289,10 +289,43 @@ export async function renderPdf(markdown: string, title: string, baseDir: string
   }
 }
 
+/**
+ * pandoc 的 markdown 读法与编辑器（GFM）不同，逐项对齐：
+ * 列表、标题、引用可以紧跟在正文后面；裸网址成链接；@名字 不是文献引用；~ ^ 不是上下标；不改引号和破折号。
+ */
+const PANDOC_FORMAT = [
+  'markdown',
+  '+tex_math_dollars+tex_math_single_backslash+pipe_tables+lists_without_preceding_blankline+autolink_bare_uris',
+  '-blank_before_header-blank_before_blockquote-yaml_metadata_block-pandoc_title_block-citations-subscript-superscript-smart',
+  '-fancy_lists-example_lists-definition_lists-line_blocks-inline_notes-simple_tables-multiline_tables-grid_tables-table_captions',
+].join('')
+
+/** 交给 pandoc 之前的处理：去掉 Front Matter，提示块换成带标题的引用，取出 [TOC] */
+export function pandocSource(markdown: string): { text: string; toc: boolean } {
+  let toc = false
+  let fence = ''
+  const out: string[] = []
+  for (const line of (splitFrontMatter(markdown)?.body ?? markdown).split(/\r?\n/)) {
+    const mark = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line)
+    if (mark && (fence ? mark[1].startsWith(fence) && !mark[2].trim() : true)) fence = fence ? '' : mark[1]
+    if (!fence && /^\[TOC\]\s*$/i.test(line)) {
+      toc = true
+      continue
+    }
+    const quote = fence ? null : /^((?:\s*>)+\s?)(\[!\w+\])\s*$/.exec(line)
+    const callout = quote && calloutMarker(quote[2])
+    if (callout) out.push(`${quote[1]}**${CALLOUT_LABELS[callout.type]}**`, quote[1].trimEnd())
+    else out.push(line)
+  }
+  return { text: out.join('\n'), toc }
+}
+
 /** 用 pandoc 导出 Word（公式转为原生 Word 公式，可选；默认用 docx.ts 的内置导出）。macOS 图形界面应用的 PATH 不含 Homebrew，需补上。 */
 export function renderDocx(markdown: string, baseDir: string | undefined, outFile: string): Promise<void> {
   const env = { ...process.env, PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin` }
-  const args = ['-f', 'markdown+tex_math_dollars+tex_math_single_backslash+pipe_tables', '-t', 'docx', '-o', outFile]
+  const { text, toc } = pandocSource(markdown)
+  const args = ['-f', PANDOC_FORMAT, '-t', 'docx', '-o', outFile]
+  if (toc) args.push('--toc', '-M', 'toc-title=目录')
   if (baseDir) args.push('--resource-path', baseDir)
   return new Promise((resolve, reject) => {
     const p = execFile('pandoc', args, { env }, (err, _out, stderr) => {
@@ -303,6 +336,6 @@ export function renderDocx(markdown: string, baseDir: string | undefined, outFil
           : new Error(stderr || err.message),
       )
     })
-    p.stdin?.end(markdown)
+    p.stdin?.end(text)
   })
 }

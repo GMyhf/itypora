@@ -10,6 +10,7 @@ import { extractOutline } from './outline'
 import { finder, viewModes } from './plugins'
 import { folding } from './fold'
 import { HistoryPanel } from './history'
+import { ImageCleaner } from './imageclean'
 import { Lightbox } from './lightbox'
 import { Palette } from './palette'
 import { Presenter } from './presenter'
@@ -61,8 +62,17 @@ const editor = new Editor('#app', {
 /** 当前文档的 Markdown：没改动的部分保留原文写法（见 preserve.ts） */
 const markdown = () => (sourceMode ? source.value : preserveUntouched(sourceText, baseline, editor.markdown()))
 
+/** 当前文件折叠着的标题；整体替换内容（重新载入、退出源码模式等）后据此恢复 */
+let foldKeys: string[] = []
+folding.onChange = (keys) => {
+  if (JSON.stringify(keys) === JSON.stringify(foldKeys)) return
+  foldKeys = keys
+  api.setFolds(keys)
+}
+
 /** 编辑器内容被整体替换后，记下新的源文本与基准 */
 function resetBaseline(text: string) {
+  if (editor.view) folding.restore(editor.view, foldKeys)
   sourceText = text
   baseline = editor.markdown()
   loadedAt = performance.now()
@@ -121,15 +131,17 @@ window.addEventListener('blur', () => {
 
 async function load(info: FileInfo) {
   historyPanel.close()
+  imageCleaner.close()
   const keep = info.reload ? scroller.scrollTop : info.scroll ?? 0
   if (sourceMode) setSourceMode(false, false)
   closeFind()
   // 载入期间编辑器里还是旧内容，排着队的自动保存不能再写盘
   dirty = false
   currentPath = info.path
-  $('encoding').textContent = info.encoding ?? ''
+  setEncodingLabel(info.encoding)
   $('titlebar').textContent = info.path ? info.path.slice(Math.max(info.path.lastIndexOf('/'), info.path.lastIndexOf('\\')) + 1) : '未命名'
   editor.baseUrl = info.baseUrl
+  foldKeys = info.folds ?? []
   await editor.load(info.content)
   resetBaseline(info.content)
   revision++
@@ -211,6 +223,12 @@ function updateStats() {
   const s = countStats(text)
   $('stats').textContent = `${selected ? '选中 ' : ''}${s.words} 词 · ${s.chars} 字符${s.minutes ? ` · 约 ${s.minutes} 分钟` : ''}`
 }
+
+function setEncodingLabel(label = '') {
+  $('encoding').textContent = label
+  $('encoding').title = label && '点击可用其他编码重新打开，或转换为 UTF-8'
+}
+$('encoding').addEventListener('click', () => api.encodingMenu())
 
 // ---------- 提示条 ----------
 
@@ -482,6 +500,8 @@ const historyPanel = new HistoryPanel({
   toast,
 })
 
+const imageCleaner = new ImageCleaner({ markdown, closed: () => (sourceMode ? source.focus() : editor.focus()), toast })
+
 // ---------- 弹窗 ----------
 
 const modal = $('modal')
@@ -646,6 +666,11 @@ api.on('cmd', async (name, arg) => {
       return stepFind(name === 'find-next' ? 1 : -1)
     case 'present': return present()
     case 'history': return historyPanel.active ? historyPanel.close() : historyPanel.open(settings.history)
+    case 'encoding-menu':
+      if (!currentPath) toast('新文档保存为 UTF-8，不需要选择编码')
+      return api.encodingMenu()
+    case 'clean-images': return imageCleaner.active ? imageCleaner.close() : imageCleaner.open()
+    case 'update-progress': return void ($('update-state').textContent = String(arg ?? ''))
     case 'fold-toggle':
     case 'fold-all':
     case 'unfold-all': {
@@ -744,7 +769,8 @@ api.on('folder:set', (folder) => {
 api.on('doc:path', (p) => {
   currentPath = p.path
   editor.baseUrl = p.baseUrl
-  if (p.encoding !== undefined) $('encoding').textContent = p.encoding
+  if (p.encoding !== undefined) setEncodingLabel(p.encoding)
+  api.setFolds(foldKeys) // 首次保存、另存为之后记到新路径上
   if (!p.path) {
     // 文件被删除：内容保留为未命名文档
     dirty = true

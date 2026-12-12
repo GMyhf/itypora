@@ -43,7 +43,7 @@
         </div>
         <div id="scroller"><div id="app"></div></div>
         <textarea id="source" hidden spellcheck="false"></textarea>
-        <div id="statusbar"><span id="mode-badge"></span><span id="stats"></span><span id="encoding"></span><span id="save-state"></span></div>
+        <div id="statusbar"><span id="mode-badge"></span><span id="stats"></span><span id="update-state"></span><span id="encoding"></span><span id="save-state"></span></div>
       </div>
     </div>
 
@@ -100,6 +100,18 @@
             <button type="button" id="history-close">关闭</button>
             <button type="button" id="history-restore" class="primary">恢复此版本</button>
           </div>
+        </div>
+      </div>
+    </div>
+    <div id="images" hidden tabindex="-1">
+      <div class="images-box">
+        <h3>清理未使用的图片</h3>
+        <p id="images-info"></p>
+        <div id="images-list"></div>
+        <div class="history-bar">
+          <span id="images-count"></span>
+          <button type="button" id="images-close">取消</button>
+          <button type="button" id="images-trash" class="primary">移到废纸篓</button>
         </div>
       </div>
     </div>

@@ -39,5 +39,9 @@ contextBridge.exposeInMainWorld('api', {
   historyRestore: (id: string, current: string) => invoke('history:restore', id, current),
   historyExport: (id: string) => invoke('history:export', id),
   historyClear: () => invoke('history:clear'),
+  setFolds: (keys: string[]) => ipcRenderer.send('doc:folds', keys),
+  encodingMenu: () => ipcRenderer.send('encoding:menu'),
+  unusedImages: (markdown: string) => invoke('images:unused', markdown),
+  trashImages: (names: string[], markdown: string) => invoke('images:trash', names, markdown),
   pathForFile: (f: File) => webUtils.getPathForFile(f),
 })

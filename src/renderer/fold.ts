@@ -84,7 +84,30 @@ function toggle(view: EditorView, pos: number) {
   setFolded(view, folded)
 }
 
+/** 标题的标识：级别、文字、同名的第几个。重新载入后位置会变，靠它对应 */
+function keysOf(doc: PMNode, sections: Section[]): Map<number, string> {
+  const count = new Map<string, number>()
+  return new Map(
+    sections.map((s) => {
+      const base = `${s.level}:${doc.nodeAt(s.pos)!.textContent.trim()}`
+      const n = count.get(base) ?? 0
+      count.set(base, n + 1)
+      return [s.pos, `${base}:${n}`]
+    }),
+  )
+}
+
 export const folding = {
+  /** 折叠状态变化时调用（参数为折叠着的标题标识） */
+  onChange: null as ((keys: string[]) => void) | null,
+  /** 按标识恢复折叠；已经不在的标题忽略 */
+  restore(view: EditorView, keys: string[]) {
+    if (!keys.length) return
+    const want = new Set(keys)
+    const { sections } = getState(view.state)
+    const all = keysOf(view.state.doc, sections)
+    setFolded(view, new Set(sections.filter((s) => s.start < s.end && want.has(all.get(s.pos)!)).map((s) => s.pos)))
+  },
   /** 光标所在的章节：收起或展开 */
   toggleAtCursor(view: EditorView) {
     const { sections } = getState(view.state)
@@ -171,6 +194,15 @@ export const foldPlugin = $prose(
           return build(tr.doc, folded, sections)
         },
       },
+      view: () => ({
+        update(view, prev) {
+          const now = getState(view.state)
+          const old = foldKey.getState(prev)
+          if (!folding.onChange || now === old || (!now.folded.size && !old?.folded.size)) return
+          const keys = keysOf(view.state.doc, now.sections)
+          folding.onChange([...now.folded].map((p) => keys.get(p)!))
+        },
+      }),
       props: {
         decorations: (state) => foldKey.getState(state)?.decorations,
         handleKeyDown: (view, e) => !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && skipHidden(view, e.key),

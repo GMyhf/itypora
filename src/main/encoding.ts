@@ -1,5 +1,4 @@
 import iconv from 'iconv-lite'
-import { promises as fs } from 'fs'
 
 /**
  * 文本文件的编码：打开时识别，保存时按原编码写回。
@@ -25,8 +24,20 @@ const LABELS: Record<Encoding, string> = {
   big5: 'Big5',
 }
 
-/** 状态栏显示的编码名；普通 UTF-8 不必显示 */
-export const encodingLabel = (e: FileEncoding) => (e.lossy ? '编码无法识别，不会自动保存' : e.name === 'utf8' ? '' : LABELS[e.name])
+/** 可以手动指定的编码 */
+export const ENCODINGS = Object.entries(LABELS) as [Encoding, string][]
+
+/** 状态栏显示的编码名 */
+export const encodingLabel = (e: FileEncoding) =>
+  e.lossy ? '编码无法识别，不会自动保存' : e.name === 'utf8' && e.bom ? 'UTF-8（带 BOM）' : LABELS[e.name]
+
+/** 用户手动指定过的编码，或已知自动识别会认错的文件应该用的编码 */
+export interface EncodingChoice {
+  name: Encoding
+  /** 指定时自动识别的结果是 UTF-8（如“模”字的 GBK 恰好也是合法 UTF-8）。
+   *  不是这种情况的话，文件后来变成了 UTF-8 就以自动识别为准，例如被别的程序转换过 */
+  overUtf8: boolean
+}
 
 const BOMS: [Encoding, number[]][] = [
   ['utf8', [0xef, 0xbb, 0xbf]],
@@ -74,6 +85,29 @@ export function decodeText(bytes: Buffer): { text: string; encoding: FileEncodin
   return { text: decodeAs(bytes, 'utf8'), encoding: { name: 'utf8', bom: false, lossy: true } }
 }
 
+/** 按指定的编码读，不做识别 */
+export function decodeTextAs(bytes: Buffer, name: Encoding): { text: string; encoding: FileEncoding } {
+  const mark = BOMS.find(([n]) => n === name)?.[1]
+  const bom = !!mark && mark.every((b, i) => bytes[i] === b)
+  const body = bom ? bytes.subarray(mark.length) : bytes
+  const text = decodeExact(body, name)
+  return { text: text ?? decodeAs(body, name), encoding: { name, bom, lossy: text === null } }
+}
+
+/** 自动识别，指定过编码的按指定的来 */
+export function decodeChosen(bytes: Buffer, choice: EncodingChoice | undefined) {
+  const auto = decodeText(bytes)
+  if (!choice || choice.name === auto.encoding.name) return auto
+  if (auto.encoding.name === 'utf8' && !auto.encoding.lossy && !choice.overUtf8) return auto
+  return decodeTextAs(bytes, choice.name)
+}
+
+/** 记下对一个文件的编码选择 */
+export function chooseEncoding(bytes: Buffer, name: Encoding): EncodingChoice {
+  const auto = decodeText(bytes).encoding
+  return { name, overUtf8: auto.name === 'utf8' && !auto.lossy }
+}
+
 /** 按指定编码写出。原编码装不下的字符（如 Big5 里的 emoji）会丢，这时改用 UTF-8，返回实际使用的编码 */
 export function encodeText(text: string, encoding: FileEncoding): { bytes: Buffer; encoding: FileEncoding } {
   let used: FileEncoding = { ...encoding, lossy: false }
@@ -85,5 +119,3 @@ export function encodeText(text: string, encoding: FileEncoding): { bytes: Buffe
   const mark = used.bom ? BOMS.find(([n]) => n === used.name)?.[1] : undefined
   return { bytes: mark ? Buffer.concat([Buffer.from(mark), body]) : body, encoding: used }
 }
-
-export const readText = async (file: string) => decodeText(await fs.readFile(file))

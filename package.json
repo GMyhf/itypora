@@ -9,11 +9,11 @@
     "build:main": "tsc -p tsconfig.main.json",
     "build": "npm run build:renderer && npm run build:main",
     "start": "node scripts/dev-bundle.js && npm run build && electron .",
-    "dist": "npm run build && electron-builder --mac && node scripts/check-katex-fonts.js",
+    "dist": "npm run build && electron-builder --mac --publish never && node scripts/check-katex-fonts.js",
     "test": "vitest run",
-    "test:smoke": "xvfb-run -a sh -c 'node tests/smoke.mjs \"$0\" && node tests/smoke-features.mjs \"$0\" && node tests/smoke-docs.mjs \"$0\" && node tests/smoke-history.mjs \"$0\"'",
+    "test:smoke": "xvfb-run -a sh -c 'node tests/smoke.mjs \"$0\" && node tests/smoke-features.mjs \"$0\" && node tests/smoke-docs.mjs \"$0\" && node tests/smoke-history.mjs \"$0\" && node tests/smoke-files.mjs \"$0\"'",
     "check:fonts": "node scripts/check-katex-fonts.js",
-    "dist:win": "npm run build && electron-builder --win && node scripts/check-katex-fonts.js"
+    "dist:win": "npm run build && electron-builder --win --publish never && node scripts/check-katex-fonts.js"
   },
   "build": {
     "appId": "com.hongfei.itypora",
@@ -70,6 +70,11 @@
       "allowToChangeInstallationDirectory": true,
       "artifactName": "iTypora-${version}-x64-setup.${ext}",
       "shortcutName": "iTypora"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "GMyhf",
+      "repo": "itypora"
     }
   },
   "devDependencies": {
@@ -91,6 +96,7 @@
   },
   "dependencies": {
     "docx": "^9.16.2",
+    "electron-updater": "^6.8.11",
     "iconv-lite": "^0.7.3",
     "katex": "^0.19.0",
     "markdown-it": "^15.0.2",

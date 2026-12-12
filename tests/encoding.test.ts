@@ -1,6 +1,6 @@
 import iconv from 'iconv-lite'
 import { describe, expect, it } from 'vitest'
-import { decodeText, encodeText, encodingLabel } from '../src/main/encoding'
+import { chooseEncoding, decodeChosen, decodeText, decodeTextAs, encodeText, encodingLabel } from '../src/main/encoding'
 
 const zh = '# 中文标题\r\n\r\n这是一段国标编码的正文，含标点“引号”。\r\n'
 const tw = '# 中文標題\n\n這是一段繁體中文的內容，測試編碼識別。\n'
@@ -47,5 +47,34 @@ describe('decodeText / encodeText', () => {
 
   it('空文件是 UTF-8', () => {
     expect(decodeText(Buffer.alloc(0))).toEqual({ text: '', encoding: { name: 'utf8', bom: false, lossy: false } })
+  })
+})
+
+describe('手动指定编码', () => {
+  // 自动识别会把这几个字的 Big5 认成 GBK
+  const short = ['中文', '測試', '臺灣', '繁體字', '你好', '編碼', '一二三', '電腦'].map((t) => ({ t, bytes: iconv.encode(t, 'big5') })).find((x) => decodeText(x.bytes).encoding.name !== 'big5')!
+
+  it('认错的短文件按指定编码读，原样写回', () => {
+    expect(short).toBeTruthy()
+    const r = decodeChosen(short.bytes, chooseEncoding(short.bytes, 'big5'))
+    expect(r).toEqual({ text: short.t, encoding: { name: 'big5', bom: false, lossy: false } })
+    expect(encodeText(r.text, r.encoding).bytes.equals(short.bytes)).toBe(true)
+  })
+  it('指定之后文件被别的程序转成了 UTF-8：以 UTF-8 为准', () => {
+    expect(decodeChosen(Buffer.from(short.t), chooseEncoding(short.bytes, 'big5')).text).toBe(short.t)
+  })
+  it('GBK 的“模”恰好是合法 UTF-8，也能指定回 GBK', () => {
+    const bytes = iconv.encode('模', 'gb18030')
+    expect(decodeText(bytes).encoding.name).toBe('utf8')
+    expect(decodeChosen(bytes, chooseEncoding(bytes, 'gb18030')).text).toBe('模')
+  })
+  it('没有 BOM 的 UTF-16', () => {
+    const bytes = iconv.encode(zh, 'utf16le')
+    const r = decodeTextAs(bytes, 'utf16le')
+    expect(r).toEqual({ text: zh, encoding: { name: 'utf16le', bom: false, lossy: false } })
+    expect(encodeText(r.text, r.encoding).bytes.equals(bytes)).toBe(true)
+  })
+  it('指定了不合适的编码：标记 lossy', () => {
+    expect(decodeTextAs(iconv.encode(zh, 'gb18030'), 'utf8').encoding.lossy).toBe(true)
   })
 })
