@@ -6,6 +6,7 @@ import {
   BorderStyle,
   Document,
   ExternalHyperlink,
+  FootnoteReferenceRun,
   HeadingLevel,
   ImageRun,
   LevelFormat,
@@ -21,7 +22,7 @@ import {
   WidthType,
 } from 'docx'
 import { CALLOUT_COLORS, CalloutType } from './callout'
-import { loadKatexCss, md } from './export'
+import { footnoteNo, footnoteRepeat, isChecked, loadKatexCss, md } from './export'
 import { loadImage } from './imagesrc'
 import { Raster, rasterize } from './raster'
 
@@ -50,6 +51,8 @@ interface Ctx {
   baseDir?: string
   /** 公式/图表/图片源 -> 准备好的图片 */
   pictures: Map<string, Picture | null>
+  /** 正在转换脚注内容（Word 不允许脚注里再套脚注） */
+  inFootnote?: boolean
 }
 
 const mathKey = (tex: string, display: boolean) => `${display ? 'B' : 'I'}:${tex}`
@@ -195,6 +198,14 @@ function inlineRuns(children: Token[], ctx: Ctx, base: Style = {}): ParagraphChi
         else text(`[图片：${t.content || String(t.attrGet('src') ?? '')}]`, { color: '888888' })
         break
       }
+      case 'task_box':
+        text(isChecked(t) ? '☑ ' : '☐ ')
+        break
+      case 'footnote_ref':
+        // 同一条脚注在 Word 里只能引用一次，再次引用写成上标编号
+        if (ctx.inFootnote || footnoteRepeat(t)) text(String(footnoteNo(t)), { superScript: true })
+        else push(new FootnoteReferenceRun(footnoteNo(t)) as unknown as TextRun)
+        break
       case 'html_inline':
         if (/^<br\s*\/?>$/i.test(t.content)) push(new TextRun({ break: 1 }))
         break
@@ -203,14 +214,6 @@ function inlineRuns(children: Token[], ctx: Ctx, base: Style = {}): ParagraphChi
     }
   }
   return out
-}
-
-/** 任务列表 [ ] / [x] 换成复选框符号 */
-function taskBox(inline: Token): void {
-  const first = inline.children?.[0]
-  const m = first?.type === 'text' ? /^\[( |x|X)\]\s+/.exec(first.content) : null
-  if (!m || !first) return
-  first.content = (m[1] === ' ' ? '☐ ' : '☑ ') + first.content.slice(m[0].length)
 }
 
 interface ListState {
@@ -268,7 +271,6 @@ function convert(tokens: Token[], ctx: Ctx): { blocks: Block[]; hasToc: boolean 
           i += 2
           break
         }
-        if (lists.length) taskBox(inline)
         // 单独一张图片的段落居中
         const kids = inline.children ?? []
         const lone = kids.length === 1 && kids[0].type === 'image'
@@ -388,11 +390,30 @@ function table(tokens: Token[], ctx: Ctx): Table {
   return new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } })
 }
 
+/** 把文末的脚注部分拆出来，按编号转换成 Word 脚注 */
+function splitFootnotes(tokens: Token[], ctx: Ctx): { body: Token[]; footnotes: Record<string, { children: Paragraph[] }> } {
+  const start = tokens.findIndex((t) => t.type === 'footnote_block_open')
+  const footnotes: Record<string, { children: Paragraph[] }> = {}
+  if (start < 0) return { body: tokens, footnotes }
+  for (let i = start + 1; i < tokens.length; i++) {
+    if (tokens[i].type !== 'footnote_open') continue
+    const end = tokens.findIndex((t, j) => j > i && t.type === 'footnote_close')
+    const { blocks } = convert(tokens.slice(i + 1, end), { ...ctx, inFootnote: true })
+    // 编号写在第一段里，脚注以表格开头或为空时补一段
+    if (!(blocks[0] instanceof Paragraph)) blocks.unshift(new Paragraph({ children: [] }))
+    footnotes[footnoteNo(tokens[i])] = { children: blocks as Paragraph[] }
+    i = end
+  }
+  return { body: tokens.slice(0, start), footnotes }
+}
+
 export async function renderDocxBuiltin(markdown: string, baseDir: string | undefined, outFile: string, diagrams: Record<string, string> = {}): Promise<void> {
   const tokens = md.parse(markdown, { diagrams })
   const ctx: Ctx = { baseDir, pictures: await preparePictures(tokens, baseDir, diagrams) }
-  const { blocks, hasToc } = convert(tokens, ctx)
+  const { body, footnotes } = splitFootnotes(tokens, ctx)
+  const { blocks, hasToc } = convert(body, ctx)
   const doc = new Document({
+    footnotes,
     features: hasToc ? { updateFields: true } : undefined,
     styles: {
       default: {

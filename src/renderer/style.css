@@ -78,6 +78,13 @@ html[data-platform='darwin'] #findbar { padding-top: 30px; }
 }
 
 /* 状态栏 */
+/* 开头的 YAML Front Matter */
+.milkdown .ProseMirror pre.front-matter {
+  margin: 0 0 1em; padding: 8px 12px; border-left: 3px solid var(--crepe-color-outline); border-radius: 4px;
+  background: var(--crepe-color-surface); color: var(--crepe-color-on-surface-variant);
+  font: 0.875em/1.6 Menlo, Monaco, Consolas, monospace; white-space: pre-wrap;
+}
+
 #statusbar {
   display: flex; justify-content: space-between; gap: 12px; padding: 3px 14px; font-size: 12px;
   color: var(--chrome-muted); border-top: 1px solid var(--chrome-border); background: var(--chrome-bg); user-select: none;
@@ -163,6 +170,8 @@ html[data-image-align='center'] .milkdown p:has(> .milkdown-image-inline:only-ch
 #presenter footer { display: flex; justify-content: space-between; }
 #presenter .slide-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
 #presenter .slide-body > :first-child { margin-top: 0; }
+#presenter .slide-body .task-list-item { list-style: none; }
+#presenter .slide-body .task-list-item input { margin: 0 0.3em 0 -1.4em; vertical-align: middle; }
 #presenter .slide-body.lead { align-items: center; text-align: center; }
 #presenter .slide-body.lead h1 { font-size: 2.2em; border: 0; }
 #presenter h1 { font-size: 1.7em; margin: 0 0 .5em; }

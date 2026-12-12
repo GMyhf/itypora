@@ -3,12 +3,50 @@ import { BrowserWindow } from 'electron'
 import { promises as fs } from 'fs'
 import katex from 'katex'
 import MarkdownIt from 'markdown-it'
+import footnote from 'markdown-it-footnote'
 import os from 'os'
 import path from 'path'
 import { pathToFileURL } from 'url'
 import { CALLOUT_LABELS, calloutMarker } from './callout'
+import { splitFrontMatter } from './frontmatter'
 
 export const md = new MarkdownIt({ html: true, linkify: true, typographer: false })
+
+// 开头的 Front Matter 是元数据，不进正文（HTML/PDF/Word/公众号共用）
+md.core.ruler.before('block', 'front_matter', (state) => {
+  const fm = splitFrontMatter(state.src)
+  if (fm) state.src = fm.body
+})
+
+// 脚注 [^1]。行内写法 ^[...] 编辑器不支持，关掉以免 x^[2] 之类被误认
+md.use(footnote)
+md.inline.ruler.disable('footnote_inline')
+
+type Meta = { meta: unknown }
+/** 脚注的显示编号，从 1 开始（按正文中首次出现的顺序） */
+export const footnoteNo = (t: Meta) => (t.meta as { id: number }).id + 1
+/** 是不是对同一条脚注的再次引用 */
+export const footnoteRepeat = (t: Meta) => (t.meta as { subId: number }).subId > 0
+export const isChecked = (t: Meta) => (t.meta as { checked: boolean }).checked
+
+// 任务列表：列表项开头的 [ ] / [x] 换成 task_box，由各导出格式自己画复选框
+md.core.ruler.after('inline', 'task_list', (state) => {
+  const t = state.tokens
+  for (let i = 0; i + 2 < t.length; i++) {
+    if (t[i].type !== 'list_item_open' || t[i + 1].type !== 'paragraph_open' || t[i + 2].type !== 'inline') continue
+    const inline = t[i + 2]
+    const first = inline.children?.[0]
+    // 同时看原文：写成 \[ ] 的是普通文字
+    const m = /^\[([ xX])\]\s/.test(inline.content) && first?.type === 'text' ? /^\[([ xX])\]\s+/.exec(first.content) : null
+    if (!m || !first) continue
+    first.content = first.content.slice(m[0].length)
+    const box = new state.Token('task_box', 'input', 0)
+    box.meta = { checked: m[1] !== ' ' }
+    inline.children!.unshift(box)
+    t[i].attrJoin('class', 'task-list-item')
+  }
+})
+md.renderer.rules.task_box = (tokens, i) => `<input type="checkbox" disabled${isChecked(tokens[i]) ? ' checked' : ''}> `
 
 export const mathHtml = (tex: string, displayMode: boolean) =>
   katex.renderToString(tex, { displayMode, throwOnError: false, output: 'htmlAndMathml' })
@@ -105,6 +143,8 @@ table{border-collapse:collapse}th,td{border:1px solid #d0d7de;padding:6px 13px}
 img{max-width:100%}
 .callout{color:inherit;border-left-width:4px;padding:.2em 1em}.callout-title{font-weight:600;margin:.4em 0}
 .callout-note{border-color:#0969da}.callout-note .callout-title{color:#0969da}.callout-tip{border-color:#1a7f37}.callout-tip .callout-title{color:#1a7f37}.callout-important{border-color:#8250df}.callout-important .callout-title{color:#8250df}.callout-warning{border-color:#9a6700}.callout-warning .callout-title{color:#9a6700}.callout-caution{border-color:#cf222e}.callout-caution .callout-title{color:#cf222e}
+.task-list-item{list-style:none}.task-list-item input{margin:0 .3em 0 -1.4em;vertical-align:middle}
+.footnote-ref a,.footnote-backref{text-decoration:none}.footnotes{font-size:.875em;color:#57606a}.footnotes-sep{margin-top:2em}
 .mermaid{text-align:center;margin:1em 0;break-inside:avoid}.mermaid svg{max-width:100%;height:auto}.img-center img{display:block;margin:0 auto}.img-center p:has(>img:only-child){text-align:center}hr{border:0;border-top:1px solid #d0d7de}
 @media print{body{margin:0;max-width:none}}
 `
@@ -180,9 +220,11 @@ export async function renderHtml(
   markdown: string,
   title: string,
   baseDir?: string,
-  opts: { toc?: boolean; imageAlign?: string; diagrams?: Record<string, string> } = {},
+  opts: { toc?: boolean; imageAlign?: string; diagrams?: Record<string, string>; /** 写到哪个文件，用来处理页内链接 */ outFile?: string } = {},
 ): Promise<string> {
-  const base = baseDir ? `<base href="${pathToFileURL(baseDir).toString()}/">` : ''
+  // 与文档同目录时相对路径本来就对，不需要 <base>。加了 <base> 页内链接（目录、脚注）会跳去别处，要写全地址
+  const base = baseDir && !(opts.outFile && path.dirname(opts.outFile) === baseDir) ? `<base href="${pathToFileURL(baseDir).toString()}/">` : ''
+  const inPage = (s: string) => (base && opts.outFile ? s.replace(/(<a\b[^>]*\shref=")#/g, `$1${pathToFileURL(opts.outFile)}#`) : s)
   const { html, headings } = renderBody(markdown, opts.diagrams)
   const toc = opts.toc !== false && headings.length > 0
   const minLevel = Math.min(...headings.map((h) => h.level))
@@ -191,7 +233,7 @@ export async function renderHtml(
         .map((h) => `<a href="#${h.id}" style="padding-left:${(h.level - minLevel) * 14}px">${esc(h.text)}</a>`)
         .join('')}</nav>`
     : ''
-  return `<!doctype html><html><head><meta charset="utf-8">${base}<title>${esc(title)}</title><style>${await loadKatexCss()}${CSS}${NAV_CSS}</style></head><body class="${toc ? 'has-toc ' : ''}${opts.imageAlign === 'left' ? '' : 'img-center'}">${nav}<main>${html}</main></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8">${base}<title>${esc(title)}</title><style>${await loadKatexCss()}${CSS}${NAV_CSS}</style></head><body class="${toc ? 'has-toc ' : ''}${opts.imageAlign === 'left' ? '' : 'img-center'}">${inPage(nav)}<main>${inPage(html)}</main></body></html>`
 }
 
 export interface PdfOptions {
@@ -221,7 +263,7 @@ export function headerFooterHtml(text: string, title: string, style: string): st
 
 export async function renderPdf(markdown: string, title: string, baseDir: string | undefined, o: PdfOptions): Promise<Buffer> {
   const tmp = path.join(os.tmpdir(), `itypora-${Date.now()}.html`)
-  await fs.writeFile(tmp, await renderHtml(markdown, title, baseDir, { toc: false, imageAlign: o.imageAlign, diagrams: o.diagrams }), 'utf8')
+  await fs.writeFile(tmp, await renderHtml(markdown, title, baseDir, { toc: false, imageAlign: o.imageAlign, diagrams: o.diagrams, outFile: tmp }), 'utf8')
   const win = new BrowserWindow({ show: false })
   const style = 'font-size:9px;width:100%;margin:0 24px;color:#666;font-family:-apple-system,PingFang SC,Microsoft YaHei,sans-serif'
   const show = !!(o.header || o.footer || o.pageNumbers)

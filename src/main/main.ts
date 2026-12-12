@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { writeFileAtomic } from './atomic'
+import { decodeText, encodeText, encodingLabel, FileEncoding, readText, UTF8 } from './encoding'
 import { renderDocxBuiltin } from './docx'
 import { renderWechat } from './wechat'
 import { checkForUpdates, scheduleUpdateCheck } from './updater'
@@ -28,6 +29,8 @@ interface Doc {
   folder: string | null
   /** 最近一次由本应用读到/写入的磁盘内容，用来识别外部修改 */
   lastContent: string | null
+  /** 文件的编码，保存时按它写回 */
+  encoding: FileEncoding
   watcher: FSWatcher | null
   recoveryId: string
   init: DocInit | null
@@ -113,34 +116,79 @@ function startWatch(doc: Doc) {
   }
 }
 
-async function onExternalChange(doc: Doc) {
-  if (!doc.path || doc.win.isDestroyed()) return
-  let content: string
+/** 从磁盘重新载入，丢弃编辑器里的改动 */
+function reload(doc: Doc, disk: { text: string; encoding: FileEncoding }) {
+  doc.lastContent = disk.text
+  doc.encoding = disk.encoding
+  doc.dirty = false
+  updateTitle(doc)
+  send(doc, 'file:open', fileInfo(doc, disk.text, true))
+}
+
+/**
+ * 文件被外部改过、编辑器里又有未保存的改动：问用户留哪一份。
+ * 询问期间 saveDoc 一律不写盘，否则弹窗使窗口失焦触发的自动保存会抢先覆盖外部版本。
+ * 返回 null 表示已有询问在进行，或文件已读不到。
+ */
+async function askExternal(doc: Doc): Promise<'reload' | 'keep' | null> {
+  if (doc.askingExternal || !doc.path) return null
+  doc.askingExternal = true
+  const file = doc.path
   try {
-    content = await fs.readFile(doc.path, 'utf8')
-  } catch {
-    return
-  }
-  startWatch(doc) // 原子写入会让旧 watcher 失效，重新挂上
-  if (content === doc.lastContent) return
-  if (doc.dirty) {
-    if (doc.askingExternal) return
-    doc.askingExternal = true
+    const seen = await readText(file)
     const r = await dialog.showMessageBox(doc.win, {
       type: 'warning',
-      message: `“${path.basename(doc.path)}”已被其他程序修改`,
-      detail: '重新载入会丢弃编辑器中尚未保存的改动。',
+      message: `“${path.basename(file)}”已被其他程序修改`,
+      detail: '重新载入会丢弃编辑器中尚未保存的改动；保留我的版本会在保存时覆盖对方的修改。',
       buttons: ['重新载入', '保留我的版本'],
       defaultId: 1,
       cancelId: 1,
     })
+    if (doc.win.isDestroyed() || doc.path !== file) return null
+    if (r.response === 0) {
+      reload(doc, await readText(file)) // 询问期间可能又变了，取最新的
+      return 'reload'
+    }
+    doc.lastContent = seen.text // 用户已知情，之后保存不再为这一版询问
+    return 'keep'
+  } catch {
+    return null
+  } finally {
     doc.askingExternal = false
-    if (r.response !== 0) return
   }
-  doc.lastContent = content
-  doc.dirty = false
-  updateTitle(doc)
-  send(doc, 'file:open', fileInfo(doc, content, true))
+}
+
+/** 询问后选择保留时，补上被拦下的自动保存 */
+async function resolveExternal(doc: Doc) {
+  if ((await askExternal(doc)) === 'keep' && doc.dirty && getSettings().autoSave) await requestSave(doc, false, true)
+}
+
+async function onExternalChange(doc: Doc) {
+  if (!doc.path || doc.win.isDestroyed()) return
+  let disk: Awaited<ReturnType<typeof readText>>
+  try {
+    disk = await readText(doc.path)
+  } catch {
+    return
+  }
+  startWatch(doc) // 原子写入会让旧 watcher 失效，重新挂上
+  if (disk.text === doc.lastContent) return
+  if (doc.dirty) await resolveExternal(doc)
+  else reload(doc, disk)
+}
+
+/** 写盘前核对：磁盘内容还是我们上次读到/写下的那份才能直接覆盖 */
+async function canOverwrite(doc: Doc, silent: boolean): Promise<boolean> {
+  if (doc.askingExternal) return false
+  try {
+    if (doc.lastContent === null || (await readText(doc.path!)).text === doc.lastContent) return true
+  } catch {
+    return true // 文件已不存在，照常写出
+  }
+  if (!silent) return (await askExternal(doc)) === 'keep'
+  // 正在关闭窗口时不在这里问，静默保存失败后会走“是否保存”
+  if (!doc.closePending) resolveExternal(doc)
+  return false
 }
 
 // ---------- 打开 / 保存 ----------
@@ -154,6 +202,7 @@ function fileInfo(doc: Doc, content: string, reload = false) {
     scroll: doc.path && !reload ? getScroll(doc.path) : 0,
     folder: doc.folder,
     baseUrl: doc.path ? docBaseUrl(doc.path) : null,
+    encoding: encodingLabel(doc.encoding),
   }
 }
 
@@ -163,8 +212,9 @@ function isUnder(file: string, dir: string) {
 }
 
 async function loadInto(doc: Doc, file: string) {
-  const content = await fs.readFile(file, 'utf8')
+  const { text: content, encoding } = await readText(file)
   doc.path = file
+  doc.encoding = encoding
   doc.dirty = false
   doc.lastContent = content
   doc.init = null
@@ -281,6 +331,23 @@ async function migrateImages(content: string, doc: Doc, oldPath: string | null):
 /** 保存成功时返回实际写入的内容（图片迁移可能改写了引用），失败或取消返回 null */
 async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boolean): Promise<string | null> {
   const oldPath = doc.path
+  if (doc.path && !saveAs) {
+    if (!(await canOverwrite(doc, silent))) return null
+    if (doc.encoding.lossy) {
+      // 打开时就有认不出的字节，写回去等于毁掉原文：自动保存不动它，手动保存由用户决定
+      if (silent) return null
+      const r = await dialog.showMessageBox(doc.win, {
+        type: 'warning',
+        message: `无法识别“${path.basename(doc.path)}”的文字编码`,
+        detail: '显示为“�”的内容已经丢失，覆盖原文件后无法找回。建议另存为新文件，保留原文件。',
+        buttons: ['另存为…', '覆盖原文件', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+      })
+      if (r.response === 2) return null
+      saveAs = r.response === 0
+    }
+  }
   if (!doc.path || saveAs) {
     if (silent && !doc.path) return null
     const r = await dialog.showSaveDialog(doc.win, {
@@ -291,22 +358,26 @@ async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boole
     doc.path = r.filePath
     if (!doc.folder || !isUnder(doc.path, doc.folder)) doc.folder = path.dirname(doc.path)
   }
+  let bytes: Buffer
   try {
     content = await migrateImages(content, doc, oldPath)
-    await writeFileAtomic(doc.path, content)
+    const out = encodeText(content, doc.encoding)
+    bytes = out.bytes
+    await writeFileAtomic(doc.path, bytes)
+    doc.encoding = out.encoding
   } catch (err) {
     doc.path = oldPath
     dialog.showErrorBox('保存失败', String(err))
     return null
   }
-  doc.lastContent = content
+  doc.lastContent = decodeText(bytes).text // 与之后从磁盘读到的一致，避免误判为外部修改
   doc.dirty = false
   startWatch(doc)
   updateTitle(doc)
   removeRecovery(doc)
   app.addRecentDocument(doc.path)
   addRecent(doc.path)
-  send(doc, 'doc:path', { path: doc.path, baseUrl: docBaseUrl(doc.path), folder: doc.folder })
+  send(doc, 'doc:path', { path: doc.path, baseUrl: docBaseUrl(doc.path), folder: doc.folder, encoding: encodingLabel(doc.encoding) })
   return content
 }
 
@@ -422,7 +493,7 @@ ipcMain.handle('files:search', async (_e, root: string, query: string, opts: Fin
     try {
       const st = await fs.stat(file)
       if (st.size > 5 * 1024 * 1024) continue
-      content = await fs.readFile(file, 'utf8')
+      content = (await readText(file)).text
     } catch {
       continue
     }
@@ -673,7 +744,7 @@ ipcMain.handle('export:doc', async (e, kind: 'html' | 'pdf' | 'docx', markdown: 
   const baseDir = doc.path ? path.dirname(doc.path) : undefined
   try {
     const s = getSettings()
-    if (kind === 'html') await fs.writeFile(r.filePath, await renderHtml(markdown, base, baseDir, { imageAlign: s.imageAlign, diagrams }), 'utf8')
+    if (kind === 'html') await fs.writeFile(r.filePath, await renderHtml(markdown, base, baseDir, { imageAlign: s.imageAlign, diagrams, outFile: r.filePath }), 'utf8')
     else if (kind === 'docx') {
       if (s.docxEngine === 'pandoc') await renderDocx(markdown, baseDir, r.filePath)
       else await renderDocxBuiltin(markdown, baseDir, r.filePath, diagrams)
@@ -985,8 +1056,11 @@ function initialBounds(): Partial<Electron.Rectangle> {
 }
 
 async function createWindow(init?: DocInit): Promise<Doc> {
+  let encoding = UTF8
   if (init?.path) {
-    init = { ...init, content: await fs.readFile(init.path, 'utf8') }
+    const disk = await readText(init.path)
+    encoding = disk.encoding
+    init = { ...init, content: disk.text }
   }
   const win = new BrowserWindow({
     ...initialBounds(),
@@ -1006,6 +1080,7 @@ async function createWindow(init?: DocInit): Promise<Doc> {
     dirty: !!init?.dirty,
     folder: init?.path ? path.dirname(init.path) : getSettings().lastFolder,
     lastContent: init?.path ? init.content ?? null : null,
+    encoding,
     watcher: null,
     recoveryId: randomUUID(),
     init: init ?? null,

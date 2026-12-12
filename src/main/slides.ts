@@ -2,6 +2,8 @@
 // 开头的 YAML Front Matter（marp、size、paginate、header、footer），以及独占一行的 --- 分页。
 // 没有 --- 分页时，按一级、二级标题自动分页，普通笔记也能直接放映。
 
+import { splitFrontMatter } from './frontmatter'
+
 export interface SlideDeck {
   /** 每页的 Markdown */
   pages: string[]
@@ -16,14 +18,14 @@ const unquote = (v: string) => v.trim().replace(/^(['"])(.*)\1$/, '$2')
 
 /** 解析开头的 Front Matter，只取简单的 key: value */
 export function parseFrontMatter(markdown: string): { meta: Record<string, string>; body: string } {
-  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown)
-  if (!m) return { meta: {}, body: markdown }
+  const fm = splitFrontMatter(markdown)
+  if (!fm) return { meta: {}, body: markdown }
   const meta: Record<string, string> = {}
-  for (const line of m[1].split(/\r?\n/)) {
+  for (const line of fm.value.split('\n')) {
     const kv = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line)
     if (kv) meta[kv[1]] = unquote(kv[2])
   }
-  return { meta, body: markdown.slice(m[0].length) }
+  return { meta, body: fm.body }
 }
 
 /** 按独占一行的 ---（前面是空行或文首，避免误伤 Setext 二级标题）分页，代码块里的不算 */

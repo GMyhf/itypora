@@ -9,7 +9,7 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - `npm start` 构建并启动
 - `npm run dist` 打包 macOS dmg（未签名，首次打开见下方“打包与分发”），打包后自动检查 KaTeX 字体是否齐全（也可单独运行 `npm run check:fonts`）
 - `npm run dist:win` 打包 Windows 安装包（NSIS，x64），需在 Windows 上运行；打包后同样检查 KaTeX 字体
-- `npm test` 单元测试；`npm run test:smoke -- <临时目录>` Electron 冒烟测试（`tests/smoke.mjs` 与 `tests/smoke-features.mjs`，自动在该目录生成测试文档；需要 xvfb 或真实显示器）
+- `npm test` 单元测试；`npm run test:smoke -- <临时目录>` Electron 冒烟测试（`tests/smoke.mjs`、`tests/smoke-features.mjs`、`tests/smoke-docs.mjs`，自动在该目录生成测试文档；需要 xvfb 或真实显示器）
 
 ## 打包与分发
 - `npm run dist` 在 `release/` 下生成 arm64 的 `.app` 和 dmg（约 106 MB，Electron 框架本身占大头）。终端命令不走系统代理，下载 dmg 工具失败时先 `export HTTPS_PROXY=...`。
@@ -29,7 +29,7 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - 建议使用 Node LTS（20/22）；过新的 Node 版本可能出现兼容问题。
 
 ## 结构
-- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话与最近文件（`session.ts`）、查找与模糊匹配（`textsearch.ts`，渲染进程也复用）、幻灯片分页（`slides.ts`）、原子写入（`atomic.ts`）、最小改动保存（`preserve.ts`，渲染进程使用）、提示块（`callout.ts`，两边共用）、内置 Word 导出（`docx.ts`）、公众号格式（`wechat.ts`）、公式/图表截图（`raster.ts`）、检查更新（`updater.ts`、`version.ts`）
+- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话与最近文件（`session.ts`）、查找与模糊匹配（`textsearch.ts`，渲染进程也复用）、幻灯片分页（`slides.ts`）、原子写入（`atomic.ts`）、编码识别（`encoding.ts`）、Front Matter 拆分（`frontmatter.ts`，两边共用）、最小改动保存（`preserve.ts`，渲染进程使用）、提示块（`callout.ts`，两边共用）、内置 Word 导出（`docx.ts`）、公众号格式（`wechat.ts`）、公式/图表截图（`raster.ts`）、检查更新（`updater.ts`、`version.ts`）
 - `src/renderer/` 渲染进程：编辑器封装 `editor.ts`、ProseMirror 插件 `plugins.ts`（查找/专注/粘贴图片/提示块）、快速打开 `palette.ts`、Mermaid `mermaid.ts`、演示 `presenter.ts`、图片放大 `lightbox.ts`、侧边栏、主题
 - 主题：`themes/themes.css` 覆盖 Crepe CSS 变量，`themes/typora.css` 是对照 Typora 自带 Github 主题的“Typora”主题（浅色默认）；自定义主题放应用数据目录下的 `themes/*.css`（macOS 为 `~/Library/Application Support/iTypora/themes/`，Windows 为 `%APPDATA%\iTypora\themes\`）
 
@@ -42,6 +42,10 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - 字数统计口径与 Typora 一致：中文按字计，英文单词与数字分别计词
 - 保存采用原子写入（先写临时文件再改名覆盖），写到一半出错时原文件不受影响；设置、会话、恢复文件同样如此
 - 保存时只改动编辑过的部分：编辑器导出 Markdown 会规整写法（`*` 列表变 `-`、表格分隔行、转义、CRLF 等），保存时与载入时的原文比对，没碰过的段落保留原样，避免 git diff 一大片（`src/main/preserve.ts`）
+- 文件编码：自动识别 UTF-8、UTF-16（带 BOM）、GBK/GB18030、Big5，保存时按原编码写回（Big5 装不下的字符改用 UTF-8），非 UTF-8 时状态栏显示编码。编码无法识别的文件不会自动保存，手动保存时询问另存还是覆盖
+- 外部修改：写盘前先核对磁盘内容，文件被其他程序改过就询问“重新载入 / 保留我的版本”，询问期间不会自动保存
+- Front Matter：文首 `---` 包住的 YAML（第一行须是 `键: 值`）在编辑器里单独成块，可直接编辑，删空后再按退格即去掉；导出 HTML/PDF/内置 Word/公众号时不输出
+- 脚注与任务列表：`[^1]` 在 HTML/PDF 里输出到文末并互相链接，内置 Word 导出为原生脚注，公众号列在文末“注释”；`- [ ]` / `- [x]` 导出为复选框
 - 关闭窗口或退出时，已有路径且开启自动保存的文档直接静默保存（最多等 3 秒），未命名或保存失败才询问；退出被“是否保存”打断后会继续退出
 - 图片保存到 `<文档名>.assets/`，Markdown 中用相对路径；未命名文档的图片先放临时目录，首次保存时迁移
 - 已有路径的文档停止输入 2 秒自动保存；未命名文档每 3 秒写恢复文件，崩溃后下次启动提示恢复

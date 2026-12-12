@@ -20,6 +20,7 @@ import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import { codeBlockConfig } from '@milkdown/kit/component/code-block'
 import { renderMermaid } from './mermaid'
 import { calloutPlugin, findPlugin, focusPlugin, imagePastePlugin } from './plugins'
+import { frontMatter } from './frontmatter'
 import { CalloutType, unescapeCallouts } from '../main/callout'
 import { TextSelection } from '@milkdown/kit/prose/state'
 import { syntaxHighlighting } from '@codemirror/language'
@@ -115,6 +116,7 @@ export class Editor {
         .use(findPlugin)
         .use(focusPlugin)
         .use(calloutPlugin)
+        .use(frontMatter)
         .use(imagePastePlugin((f) => this.hooks.upload(f), (src) => this.insertImage(src)))
       crepe.on((l) => {
         l.markdownUpdated(() => this.ready && this.hooks.onChange())

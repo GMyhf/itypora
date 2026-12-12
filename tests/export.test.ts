@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { headerFooterHtml, renderBody } from '../src/main/export'
+import { headerFooterHtml, renderBody, renderHtml } from '../src/main/export'
 
 describe('headerFooterHtml', () => {
   it('不含 | 时居中，并替换页码占位符', () => {
@@ -38,5 +38,52 @@ describe('提示块', () => {
   })
   it('普通引用不受影响', () => {
     expect(renderBody('> [!NOTE] 同一行有文字\n').html).toContain('<blockquote>')
+  })
+})
+
+describe('Front Matter', () => {
+  it('不进正文，也不进目录', () => {
+    const r = renderBody('---\ntitle: 测试\n---\n\n# 标题\n')
+    expect(r.html).toBe('<h1 id="标题">标题</h1>\n')
+    expect(r.headings).toHaveLength(1)
+  })
+})
+
+describe('脚注', () => {
+  it('引用与文末内容互相链接，未引用的定义不输出', () => {
+    const html = renderBody('正文[^a]。\n\n[^a]: 内容 **粗**\n[^b]: 没人引用\n').html
+    expect(html).toContain('<a href="#fn1" id="fnref1">[1]</a>')
+    expect(html).toMatch(/<li id="fn1"[^>]*><p>内容 <strong>粗<\/strong>/)
+    expect(html).not.toContain('没人引用')
+  })
+  it('不启用行内写法，x^[2] 保持原样', () => {
+    expect(renderBody('x^[2]\n').html).toBe('<p>x^[2]</p>\n')
+  })
+})
+
+describe('任务列表', () => {
+  it('换成复选框', () => {
+    const html = renderBody('- [ ] 待办\n- [x] **完成**\n- 普通\n').html
+    expect(html).toContain('<li class="task-list-item"><input type="checkbox" disabled> 待办</li>')
+    expect(html).toContain('<li class="task-list-item"><input type="checkbox" disabled checked> <strong>完成</strong></li>')
+    expect(html).toContain('<li>普通</li>')
+  })
+  it('转义的方括号和列表外的 [ ] 不算', () => {
+    expect(renderBody('- \\[ ] 文字\n\n[ ] 段落\n').html).not.toContain('checkbox')
+  })
+})
+
+describe('页内链接', () => {
+  const md = '# 甲\n\n正文[^1]\n\n[^1]: 注\n'
+  it('导出到文档所在目录：不加 <base>', async () => {
+    const html = await renderHtml(md, 't', '/docs', { outFile: '/docs/a.html' })
+    expect(html).not.toContain('<base')
+    expect(html).toContain('href="#fn1"')
+  })
+  it('导出到别处：保留 <base>，页内链接写全地址', async () => {
+    const html = await renderHtml(md, 't', '/docs', { outFile: '/out/a.html' })
+    expect(html).toContain('<base href="file:///docs/">')
+    expect(html).toContain('href="file:///out/a.html#fn1"')
+    expect(html).toContain('href="file:///out/a.html#甲"')
   })
 })

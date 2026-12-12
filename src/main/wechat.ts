@@ -1,6 +1,6 @@
 import katex from 'katex'
 import { CALLOUT_COLORS, CalloutType } from './callout'
-import { loadKatexCss, md } from './export'
+import { footnoteNo, isChecked, loadKatexCss, md } from './export'
 import { loadImage } from './imagesrc'
 import { Raster, rasterize } from './raster'
 
@@ -151,6 +151,12 @@ function inline(children: Token[], ctx: Ctx): string {
         out += `<img src="${esc(ctx.images.get(src) ?? src)}" alt="${esc(t.content)}" style="${S.img}">`
         break
       }
+      case 'task_box':
+        out += isChecked(t) ? '☑ ' : '☐ '
+        break
+      case 'footnote_ref':
+        out += `<sup style="color:${ACCENT};font-size:12px;">[注${footnoteNo(t)}]</sup>`
+        break
       case 'html_inline':
         out += t.content
         break
@@ -171,6 +177,8 @@ const codeHtml = (code: string) =>
 function blocks(tokens: Token[], ctx: Ctx): string {
   let out = ''
   const callouts: (CalloutType | null)[] = []
+  /** 脚注编号，写在该条脚注的第一段开头 */
+  let note = ''
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
     switch (t.type) {
@@ -181,7 +189,8 @@ function blocks(tokens: Token[], ctx: Ctx): string {
         break
       }
       case 'paragraph_open': {
-        const body = inline(tokens[i + 1].children ?? [], ctx)
+        const body = note + inline(tokens[i + 1].children ?? [], ctx)
+        note = ''
         out += t.hidden ? body : `<p style="${S.p}">${body}</p>`
         i += 2
         break
@@ -201,7 +210,8 @@ function blocks(tokens: Token[], ctx: Ctx): string {
         out += '</ol>'
         break
       case 'list_item_open':
-        out += `<li style="${S.li}"><section>`
+        // 任务列表自带复选框，不再显示圆点
+        out += `<li style="${S.li}${t.attrGet('class') === 'task-list-item' ? 'list-style-type:none;' : ''}"><section>`
         break
       case 'list_item_close':
         out += '</section></li>'
@@ -243,6 +253,15 @@ function blocks(tokens: Token[], ctx: Ctx): string {
       }
       case 'hr':
         out += `<hr style="${S.hr}">`
+        break
+      case 'footnote_block_open':
+        out += `<section style="${S.refs}"><p style="margin:0 0 0.4em;font-weight:bold;">注释</p>`
+        break
+      case 'footnote_block_close':
+        out += '</section>'
+        break
+      case 'footnote_open':
+        note = `[注${footnoteNo(t)}] `
         break
       case 'table_open':
         out += `<table style="${S.table}">`

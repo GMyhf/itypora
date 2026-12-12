@@ -13,6 +13,8 @@ export interface FileInfo {
   folder: string | null
   baseUrl: string | null
   dirty?: boolean
+  /** 状态栏显示的编码（普通 UTF-8 为空） */
+  encoding?: string
 }
 
 export interface Settings {
@@ -63,7 +65,7 @@ export interface Api {
   on(channel: 'cmd', cb: (name: string, arg?: unknown) => void): void
   on(channel: 'settings:changed', cb: (s: Settings) => void): void
   on(channel: 'folder:set', cb: (folder: string) => void): void
-  on(channel: 'doc:path', cb: (p: { path: string | null; baseUrl: string | null; folder: string | null }) => void): void
+  on(channel: 'doc:path', cb: (p: { path: string | null; baseUrl: string | null; folder: string | null; encoding?: string }) => void): void
   ready(): Promise<{ settings: Settings; themes: string[][]; platform: string; init: FileInfo | null }>
   /** 成功时返回实际写入磁盘的内容，失败或取消返回 null */
   save(content: string, saveAs: boolean, silent: boolean): Promise<string | null>

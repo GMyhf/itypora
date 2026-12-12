@@ -121,7 +121,10 @@ async function load(info: FileInfo) {
   const keep = info.reload ? scroller.scrollTop : info.scroll ?? 0
   if (sourceMode) setSourceMode(false, false)
   closeFind()
+  // 载入期间编辑器里还是旧内容，排着队的自动保存不能再写盘
+  dirty = false
   currentPath = info.path
+  $('encoding').textContent = info.encoding ?? ''
   $('titlebar').textContent = info.path ? info.path.slice(Math.max(info.path.lastIndexOf('/'), info.path.lastIndexOf('\\')) + 1) : '未命名'
   editor.baseUrl = info.baseUrl
   await editor.load(info.content)
@@ -705,6 +708,7 @@ api.on('folder:set', (folder) => {
 api.on('doc:path', (p) => {
   currentPath = p.path
   editor.baseUrl = p.baseUrl
+  if (p.encoding !== undefined) $('encoding').textContent = p.encoding
   if (!p.path) {
     // 文件被删除：内容保留为未命名文档
     dirty = true
