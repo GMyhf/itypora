@@ -237,3 +237,46 @@ body.readonly #app .milkdown .ProseMirror { caret-color: transparent; }
   padding: 7px 10px 7px 14px; border-radius: 8px; background: #333; color: #f2f2f2; font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
 }
 #toast button { border: 0; background: transparent; color: #7cb7ff; font: inherit; font-weight: 600; cursor: pointer; padding: 2px 4px; }
+
+/* 标题折叠：箭头在标题右端，悬停时出现；折叠后一直显示（左边是块手柄的位置） */
+#app .ProseMirror > .fold-hidden { display: none; }
+#app .ProseMirror > .foldable { position: relative; }
+#app .ProseMirror > .foldable::before {
+  content: '›'; position: absolute; right: 0; top: 50%; width: 28px; text-align: center;
+  transform: translateY(-50%) rotate(90deg); font: 20px/28px var(--font-family); color: var(--chrome-muted);
+  cursor: pointer; user-select: none; opacity: 0; transition: opacity 0.12s;
+}
+#app .ProseMirror > .foldable:hover::before, #app .ProseMirror > .folded::before { opacity: 1; }
+#app .ProseMirror > .folded::before { transform: translateY(-50%); }
+#app .ProseMirror > .folded::after {
+  content: '⋯'; margin-left: 0.5em; padding: 0 6px; border-radius: 4px; font-size: 14px; vertical-align: middle;
+  background: var(--chrome-hover); color: var(--chrome-muted); cursor: pointer; user-select: none;
+}
+
+/* 历史版本 */
+#history { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.3); outline: 0; }
+.history-box {
+  display: flex; width: min(960px, 92vw); height: min(680px, 84vh); overflow: hidden; font-size: 13px;
+  background: var(--page-bg); color: var(--chrome-fg); border: 1px solid var(--chrome-border); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+}
+.history-side { flex: none; width: 170px; display: flex; flex-direction: column; background: var(--chrome-bg); border-right: 1px solid var(--chrome-border); user-select: none; }
+.history-side h3 { margin: 0; padding: 12px 14px 8px; font-size: 14px; }
+#history-list { flex: 1; overflow-y: auto; }
+.history-row { padding: 5px 14px; cursor: pointer; }
+.history-row:hover { background: var(--chrome-hover); }
+.history-row.current { background: var(--accent); color: #fff; }
+.history-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.history-bar { display: flex; align-items: center; gap: 8px; padding: 9px 14px; flex-wrap: wrap; }
+.history-bar > span { flex: 1; color: var(--chrome-muted); }
+.history-bar ins, .history-bar del { padding: 0 4px; border-radius: 3px; text-decoration: none; }
+.history-bar ins, #history-diff .diff-add { background: rgba(46, 160, 67, 0.2); }
+.history-bar del, #history-diff .diff-del { background: rgba(248, 81, 73, 0.18); }
+#history-diff { flex: 1; overflow: auto; padding: 8px 0; border: solid var(--chrome-border); border-width: 1px 0; font: 12.5px/1.65 Menlo, Monaco, Consolas, monospace; user-select: text; }
+#history-diff > div { padding: 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#history-diff .diff-del { text-decoration: line-through; text-decoration-color: rgba(248, 81, 73, 0.6); }
+#history-diff .diff-gap { margin: 4px 0; text-align: center; color: var(--chrome-muted); background: var(--chrome-bg); user-select: none; }
+#history button { border: 1px solid var(--chrome-border); background: transparent; color: var(--chrome-fg); border-radius: 5px; padding: 4px 10px; cursor: pointer; font: inherit; }
+#history button:hover { background: var(--chrome-hover); }
+#history button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#history button:disabled { opacity: 0.45; cursor: default; }
+#history-clear { margin: 8px; }

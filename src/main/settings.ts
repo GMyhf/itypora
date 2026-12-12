@@ -22,6 +22,8 @@ export interface Settings {
   imageAlign: 'left' | 'center'
   spellcheck: boolean
   restoreSession: boolean
+  /** 覆盖文件前把旧内容留进历史版本 */
+  history: boolean
   /** Word 导出方式：内置（公式为图片）或 pandoc（公式为可编辑的 Word 公式，需另装 pandoc） */
   docxEngine: 'builtin' | 'pandoc'
   /** 启动时检查 GitHub 上的新版本 */
@@ -54,6 +56,7 @@ export const DEFAULTS: Settings = {
   imageAlign: 'center',
   spellcheck: true,
   restoreSession: true,
+  history: true,
   docxEngine: 'builtin',
   checkUpdates: true,
   lastUpdateCheck: 0,

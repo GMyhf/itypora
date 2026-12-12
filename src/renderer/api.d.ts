@@ -36,6 +36,8 @@ export interface Settings {
   imageAlign: 'left' | 'center'
   spellcheck: boolean
   restoreSession: boolean
+  /** 覆盖文件前把旧内容留进历史版本 */
+  history: boolean
   /** Word 导出方式：内置（公式为图片）或 pandoc（公式为可编辑的 Word 公式，需另装 pandoc） */
   docxEngine: 'builtin' | 'pandoc'
   /** 启动时检查 GitHub 上的新版本 */
@@ -98,6 +100,13 @@ export interface Api {
   themeCss(id: string): Promise<string>
   renderSlides(markdown: string, diagrams: Record<string, string>): Promise<SlideDeck>
   setFullScreen(on: boolean): void
+  /** 当前文件的历史版本，从新到旧；未命名文档返回 null */
+  historyList(): Promise<{ id: string; time: number }[] | null>
+  historyRead(id: string): Promise<{ text: string; lossy: boolean }>
+  /** 先给 current 留底，再返回旧版本的文本 */
+  historyRestore(id: string, current: string): Promise<string | null>
+  historyExport(id: string): Promise<boolean>
+  historyClear(): Promise<boolean>
   pathForFile(f: File): string
 }
 

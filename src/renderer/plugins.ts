@@ -4,6 +4,7 @@ import { Decoration, DecorationSet, EditorView } from '@milkdown/kit/prose/view'
 import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import { buildMatcher, findAll, FindOptions, replacementFor } from '../main/textsearch'
 import { calloutMarker } from '../main/callout'
+import { folding } from './fold'
 
 // ---------- 查找替换 ----------
 
@@ -107,6 +108,7 @@ export const finder = {
     const s = this.state(view)
     const m = s.matches[s.current]
     if (!m) return
+    folding.reveal(view, m.from)
     const { node } = view.domAtPos(m.from)
     const el = node.nodeType === 3 ? node.parentElement : (node as HTMLElement)
     el?.scrollIntoView({ block: 'center' })

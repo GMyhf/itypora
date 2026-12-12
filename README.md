@@ -9,7 +9,7 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - `npm start` 构建并启动
 - `npm run dist` 打包 macOS dmg（未签名，首次打开见下方“打包与分发”），打包后自动检查 KaTeX 字体是否齐全（也可单独运行 `npm run check:fonts`）
 - `npm run dist:win` 打包 Windows 安装包（NSIS，x64），需在 Windows 上运行；打包后同样检查 KaTeX 字体
-- `npm test` 单元测试；`npm run test:smoke -- <临时目录>` Electron 冒烟测试（`tests/smoke.mjs`、`tests/smoke-features.mjs`、`tests/smoke-docs.mjs`，自动在该目录生成测试文档；需要 xvfb 或真实显示器）
+- `npm test` 单元测试；`npm run test:smoke -- <临时目录>` Electron 冒烟测试（`tests/smoke.mjs`、`tests/smoke-features.mjs`、`tests/smoke-docs.mjs`、`tests/smoke-history.mjs`，自动在该目录生成测试文档；需要 xvfb 或真实显示器）
 
 ## 打包与分发
 - `npm run dist` 在 `release/` 下生成 arm64 的 `.app` 和 dmg（约 106 MB，Electron 框架本身占大头）。终端命令不走系统代理，下载 dmg 工具失败时先 `export HTTPS_PROXY=...`。
@@ -29,8 +29,8 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - 建议使用 Node LTS（20/22）；过新的 Node 版本可能出现兼容问题。
 
 ## 结构
-- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话与最近文件（`session.ts`）、查找与模糊匹配（`textsearch.ts`，渲染进程也复用）、幻灯片分页（`slides.ts`）、原子写入（`atomic.ts`）、编码识别（`encoding.ts`）、Front Matter 拆分（`frontmatter.ts`，两边共用）、最小改动保存（`preserve.ts`，渲染进程使用）、提示块（`callout.ts`，两边共用）、内置 Word 导出（`docx.ts`）、公众号格式（`wechat.ts`）、公式/图表截图（`raster.ts`）、检查更新（`updater.ts`、`version.ts`）
-- `src/renderer/` 渲染进程：编辑器封装 `editor.ts`、ProseMirror 插件 `plugins.ts`（查找/专注/粘贴图片/提示块）、快速打开 `palette.ts`、Mermaid `mermaid.ts`、演示 `presenter.ts`、图片放大 `lightbox.ts`、侧边栏、主题
+- `src/main/` 主进程：窗口与多文档状态、菜单、文件读写/监视、图片落盘、导出、设置、会话与最近文件（`session.ts`）、查找与模糊匹配（`textsearch.ts`，渲染进程也复用）、幻灯片分页（`slides.ts`）、原子写入（`atomic.ts`）、编码识别（`encoding.ts`）、Front Matter 拆分（`frontmatter.ts`，两边共用）、最小改动保存（`preserve.ts`，渲染进程使用）、历史版本（`history.ts`）、逐行比较（`linediff.ts`，渲染进程使用）、提示块（`callout.ts`，两边共用）、内置 Word 导出（`docx.ts`）、公众号格式（`wechat.ts`）、公式/图表截图（`raster.ts`）、检查更新（`updater.ts`、`version.ts`）
+- `src/renderer/` 渲染进程：编辑器封装 `editor.ts`、ProseMirror 插件 `plugins.ts`（查找/专注/粘贴图片/提示块）、标题折叠 `fold.ts`、历史版本面板 `history.ts`、快速打开 `palette.ts`、Mermaid `mermaid.ts`、演示 `presenter.ts`、图片放大 `lightbox.ts`、侧边栏、主题
 - 主题：`themes/themes.css` 覆盖 Crepe CSS 变量，`themes/typora.css` 是对照 Typora 自带 Github 主题的“Typora”主题（浅色默认）；自定义主题放应用数据目录下的 `themes/*.css`（macOS 为 `~/Library/Application Support/iTypora/themes/`，Windows 为 `%APPDATA%\iTypora\themes\`）
 
 ## 行为约定
@@ -44,6 +44,11 @@ Electron + TypeScript + Milkdown Crepe 实现的类 Typora 所见即所得 Markd
 - 保存时只改动编辑过的部分：编辑器导出 Markdown 会规整写法（`*` 列表变 `-`、表格分隔行、转义、CRLF 等），保存时与载入时的原文比对，没碰过的段落保留原样，避免 git diff 一大片（`src/main/preserve.ts`）
 - 文件编码：自动识别 UTF-8、UTF-16（带 BOM）、GBK/GB18030、Big5，保存时按原编码写回（Big5 装不下的字符改用 UTF-8），非 UTF-8 时状态栏显示编码。编码无法识别的文件不会自动保存，手动保存时询问另存还是覆盖
 - 外部修改：写盘前先核对磁盘内容，文件被其他程序改过就询问“重新载入 / 保留我的版本”，询问期间不会自动保存
+- 历史版本（文件 → 历史版本…，⇧⌘H）：每次覆盖文件前把旧内容原样留底，可逐行比较、恢复或另存副本；恢复前的内容也会留底，恢复错了能换回来
+  - 留哪些：打开时的原稿、手动保存的每一版、被外部程序覆盖的版本一定留；连续的自动保存约 5 分钟留一版，停笔超过 5 分钟后再编辑，也会留下停笔时的版本
+  - 留多久：一天内全留，一周内每小时一版，更早每天一版，最长 180 天，每个文件最多 200 版；超过 20 MB 的文件不留
+  - 存在应用数据目录的 `history/` 下（不加密），不在文档旁边放文件；在应用里改名后历史跟着走，用其他程序改名则对不上。只留文字，不含图片。偏好设置可关闭，面板里可清空单个文件的历史
+- 标题折叠：鼠标移到标题上，点右端箭头收起或展开这一节；视图菜单有“折叠/展开当前章节”（⌥⌘[）、“全部折叠”、“全部展开”（⌥⌘]）。只影响显示，不改文件，导出也不受影响；查找、大纲跳转或光标进入折叠的内容时自动展开。折叠状态不保存，重新打开或重新载入后全部展开
 - Front Matter：文首 `---` 包住的 YAML（第一行须是 `键: 值`）在编辑器里单独成块，可直接编辑，删空后再按退格即去掉；导出 HTML/PDF/内置 Word/公众号时不输出
 - 脚注与任务列表：`[^1]` 在 HTML/PDF 里输出到文末并互相链接，内置 Word 导出为原生脚注，公众号列在文末“注释”；`- [ ]` / `- [x]` 导出为复选框
 - 关闭窗口或退出时，已有路径且开启自动保存的文档直接静默保存（最多等 3 秒），未命名或保存失败才询问；退出被“是否保存”打断后会继续退出

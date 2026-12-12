@@ -8,6 +8,8 @@ import { Editor, extOf } from './editor'
 import { renderAllMermaid } from './mermaid'
 import { extractOutline } from './outline'
 import { finder, viewModes } from './plugins'
+import { folding } from './fold'
+import { HistoryPanel } from './history'
 import { Lightbox } from './lightbox'
 import { Palette } from './palette'
 import { Presenter } from './presenter'
@@ -118,6 +120,7 @@ window.addEventListener('blur', () => {
 })
 
 async function load(info: FileInfo) {
+  historyPanel.close()
   const keep = info.reload ? scroller.scrollTop : info.scroll ?? 0
   if (sourceMode) setSourceMode(false, false)
   closeFind()
@@ -164,7 +167,7 @@ function updateOutlineActive() {
   let idx = -1
   for (let i = 0; i < outlinePositions.length; i++) {
     const dom = v.nodeDOM(outlinePositions[i]) as HTMLElement | null
-    if (!dom?.getBoundingClientRect) continue
+    if (!dom?.getClientRects?.().length) continue // 折叠起来的标题没有位置
     if (dom.getBoundingClientRect().top <= top) idx = i
     else break
   }
@@ -237,6 +240,7 @@ let sidebarFolder: string | null = null
 const sidebar = new Sidebar(
   {
     jump: (pos) => {
+      if (editor.view) folding.reveal(editor.view, pos)
       const dom = editor.view?.nodeDOM(pos) as HTMLElement | null
       dom?.scrollIntoView({ block: 'start', behavior: 'smooth' })
     },
@@ -458,6 +462,26 @@ const palette = new Palette((file) => api.openPath(file))
 const quickOpen = () =>
   palette.show(sidebarFolder, currentPath, () => (sourceMode ? source.focus() : editor.focus()))
 
+// ---------- 历史版本 ----------
+
+const historyPanel = new HistoryPanel({
+  markdown,
+  readonly: () => editor.readonly,
+  restore: async (text, label) => {
+    const top = scroller.scrollTop
+    if (sourceMode) source.value = text
+    else {
+      await editor.load(text)
+      resetBaseline(text)
+      scroller.scrollTop = top
+    }
+    markChanged()
+    toast(`已恢复到 ${label} 的版本，恢复前的内容也在历史版本里`)
+  },
+  closed: () => (sourceMode ? source.focus() : editor.focus()),
+  toast,
+})
+
 // ---------- 弹窗 ----------
 
 const modal = $('modal')
@@ -515,6 +539,7 @@ function openPrefs() {
   $<HTMLInputElement>('pref-pdf-footer').value = settings.pdfFooter
   $<HTMLInputElement>('pref-pdf-pages').checked = settings.pdfPageNumbers
   $<HTMLInputElement>('pref-spellcheck').checked = settings.spellcheck
+  $<HTMLInputElement>('pref-history').checked = settings.history
   $<HTMLInputElement>('pref-restore-session').checked = settings.restoreSession
   $<HTMLSelectElement>('pref-docx-engine').value = settings.docxEngine
   $<HTMLInputElement>('pref-check-updates').checked = settings.checkUpdates
@@ -539,6 +564,7 @@ $('pref-pdf-header').addEventListener('change', (e) => api.patchSettings({ pdfHe
 $('pref-pdf-footer').addEventListener('change', (e) => api.patchSettings({ pdfFooter: (e.target as HTMLInputElement).value.trim() }))
 $('pref-pdf-pages').addEventListener('change', (e) => api.patchSettings({ pdfPageNumbers: (e.target as HTMLInputElement).checked }))
 $('pref-spellcheck').addEventListener('change', (e) => api.patchSettings({ spellcheck: (e.target as HTMLInputElement).checked }))
+$('pref-history').addEventListener('change', (e) => api.patchSettings({ history: (e.target as HTMLInputElement).checked }))
 $('pref-restore-session').addEventListener('change', (e) => api.patchSettings({ restoreSession: (e.target as HTMLInputElement).checked }))
 $('pref-docx-engine').addEventListener('change', (e) => api.patchSettings({ docxEngine: (e.target as HTMLSelectElement).value as Settings['docxEngine'] }))
 $('pref-check-updates').addEventListener('change', (e) => api.patchSettings({ checkUpdates: (e.target as HTMLInputElement).checked }))
@@ -619,6 +645,16 @@ api.on('cmd', async (name, arg) => {
       if (findBar.hidden || !findInput.value) return openFind(false)
       return stepFind(name === 'find-next' ? 1 : -1)
     case 'present': return present()
+    case 'history': return historyPanel.active ? historyPanel.close() : historyPanel.open(settings.history)
+    case 'fold-toggle':
+    case 'fold-all':
+    case 'unfold-all': {
+      const v = editor.view
+      if (!v || sourceMode) return
+      if (name === 'fold-toggle') folding.toggleAtCursor(v)
+      else folding.setAll(v, name === 'fold-all')
+      return
+    }
     case 'preferences': return openPrefs()
     case 'toggle-sidebar': {
       const show = !!sidebarEl.hidden

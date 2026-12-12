@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'url'
 import { writeFileAtomic } from './atomic'
 import { decodeText, encodeText, encodingLabel, FileEncoding, readText, UTF8 } from './encoding'
 import { renderDocxBuiltin } from './docx'
+import { History } from './history'
 import { renderWechat } from './wechat'
 import { checkForUpdates, scheduleUpdateCheck } from './updater'
 import { renderBody, renderDocx, renderHtml, renderPdf } from './export'
@@ -31,6 +32,10 @@ interface Doc {
   lastContent: string | null
   /** 文件的编码，保存时按它写回 */
   encoding: FileEncoding
+  /** 磁盘上的内容是本应用写下的（否则是打开时就有的，或外部改的） */
+  ownWrite: boolean
+  /** 磁盘上这份内容值得留底（手动保存过、打开时就有、外部改的），下次覆盖前一定进历史版本 */
+  keepNext: boolean
   watcher: FSWatcher | null
   recoveryId: string
   init: DocInit | null
@@ -56,6 +61,7 @@ const DARK_THEMES = new Set(['dark', 'night'])
 const recoveryDir = () => path.join(app.getPath('userData'), 'recovery')
 const tmpImageDir = () => path.join(app.getPath('userData'), 'tmp-images')
 const themeDir = () => path.join(app.getPath('userData'), 'themes')
+const history = new History(() => path.join(app.getPath('userData'), 'history'))
 const isMd = (f: string) => /\.(md|markdown|mdown|txt)$/i.test(f)
 
 const docOf = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => docs.get(e.sender.id)
@@ -116,8 +122,25 @@ function startWatch(doc: Doc) {
   }
 }
 
+/** 覆盖文件之前，把它现在的内容留进历史版本。留底失败不影响保存 */
+async function keepHistory(file: string, next: Buffer, force: boolean) {
+  if (!getSettings().history) return
+  try {
+    const [old, stat] = await Promise.all([fs.readFile(file), fs.stat(file)])
+    if (!old.equals(next)) await history.add(file, old, stat.mtimeMs, force)
+  } catch {
+    // 文件还不存在，或应用数据目录写不进去
+  }
+}
+
 /** 从磁盘重新载入，丢弃编辑器里的改动 */
 function reload(doc: Doc, disk: { text: string; encoding: FileEncoding }) {
+  // 被外部程序覆盖掉的那一版，我们手里还有：留底
+  if (getSettings().history && doc.path && doc.lastContent !== null && !doc.encoding.lossy && disk.text !== doc.lastContent) {
+    history.add(doc.path, encodeText(doc.lastContent, doc.encoding).bytes, Date.now(), doc.ownWrite).catch(() => {})
+  }
+  doc.ownWrite = false
+  doc.keepNext = true // 别处写下的内容，第一次覆盖前一定留底
   doc.lastContent = disk.text
   doc.encoding = disk.encoding
   doc.dirty = false
@@ -150,6 +173,7 @@ async function askExternal(doc: Doc): Promise<'reload' | 'keep' | null> {
       return 'reload'
     }
     doc.lastContent = seen.text // 用户已知情，之后保存不再为这一版询问
+    doc.keepNext = true // 但对方的版本要留底
     return 'keep'
   } catch {
     return null
@@ -217,6 +241,8 @@ async function loadInto(doc: Doc, file: string) {
   doc.encoding = encoding
   doc.dirty = false
   doc.lastContent = content
+  doc.ownWrite = false
+  doc.keepNext = true // 别处写下的内容，第一次覆盖前一定留底
   doc.init = null
   if (!doc.folder || !isUnder(file, doc.folder)) doc.folder = path.dirname(file)
   startWatch(doc)
@@ -363,6 +389,7 @@ async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boole
     content = await migrateImages(content, doc, oldPath)
     const out = encodeText(content, doc.encoding)
     bytes = out.bytes
+    await keepHistory(doc.path, bytes, saveAs || doc.keepNext || doc.encoding.lossy)
     await writeFileAtomic(doc.path, bytes)
     doc.encoding = out.encoding
   } catch (err) {
@@ -371,6 +398,8 @@ async function saveDoc(doc: Doc, content: string, saveAs: boolean, silent: boole
     return null
   }
   doc.lastContent = decodeText(bytes).text // 与之后从磁盘读到的一致，避免误判为外部修改
+  doc.ownWrite = true
+  doc.keepNext = !silent // 手动保存是用户认可的一版
   doc.dirty = false
   startWatch(doc)
   updateTitle(doc)
@@ -550,6 +579,7 @@ function pushFileOp(op: FileOp) {
 
 /** 文件或文件夹改名后，打开着的相关文档跟着改路径 */
 function retargetDocs(from: string, to: string) {
+  history.move(from, to).catch(() => {})
   for (const d of docs.values()) {
     if (!d.path || (d.path !== from && !isUnder(d.path, from))) continue
     removeRecent(d.path)
@@ -780,6 +810,67 @@ ipcMain.handle('copy:wechat', async (e, markdown: string, diagrams: Record<strin
   }
 })
 
+// ---------- 历史版本 ----------
+
+ipcMain.handle('history:list', async (e) => {
+  const doc = docOf(e)
+  return doc?.path ? history.list(doc.path) : null
+})
+
+ipcMain.handle('history:read', async (e, id: string) => {
+  const { text, encoding } = decodeText(await history.read(docOf(e)!.path!, id))
+  return { text, lossy: encoding.lossy }
+})
+
+/** 恢复前先把编辑器里现在的内容留底，恢复错了还能再换回来。返回旧版本的文本，由渲染进程载入 */
+ipcMain.handle('history:restore', async (e, id: string, current: string) => {
+  const doc = docOf(e)
+  if (!doc?.path) return null
+  try {
+    const { text } = decodeText(await history.read(doc.path, id))
+    await history.add(doc.path, encodeText(current, doc.encoding).bytes, Date.now(), true)
+    doc.keepNext = true
+    return text
+  } catch (err) {
+    dialog.showErrorBox('无法恢复', String(err))
+    return null
+  }
+})
+
+ipcMain.handle('history:export', async (e, id: string) => {
+  const doc = docOf(e)
+  if (!doc?.path) return false
+  const ext = path.extname(doc.path)
+  const r = await dialog.showSaveDialog(doc.win, {
+    defaultPath: path.join(path.dirname(doc.path), `${path.basename(doc.path, ext)} 旧版本${ext}`),
+    filters: [{ name: 'Markdown', extensions: [ext.slice(1) || 'md'] }],
+  })
+  if (r.canceled || !r.filePath) return false
+  try {
+    await writeFileAtomic(r.filePath, await history.read(doc.path, id))
+    return true
+  } catch (err) {
+    dialog.showErrorBox('保存失败', String(err))
+    return false
+  }
+})
+
+ipcMain.handle('history:clear', async (e) => {
+  const doc = docOf(e)
+  if (!doc?.path) return false
+  const r = await dialog.showMessageBox(doc.win, {
+    type: 'warning',
+    message: `清空“${path.basename(doc.path)}”的全部历史版本？`,
+    detail: '文件现在的内容不受影响，但清空后旧版本无法找回。',
+    buttons: ['清空', '取消'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  if (r.response !== 0) return false
+  await history.clear(doc.path)
+  return true
+})
+
 // ---------- 演示模式 ----------
 
 ipcMain.handle('present:render', (_e, markdown: string, diagrams: Record<string, string> = {}) => {
@@ -896,6 +987,7 @@ async function buildMenu() {
         { type: 'separator' },
         item('保存', 'CmdOrCtrl+S', 'save'),
         item('另存为…', 'CmdOrCtrl+Shift+S', 'save-as'),
+        item('历史版本…', 'Shift+CmdOrCtrl+H', 'history'),
         { type: 'separator' },
         {
           label: '导出',
@@ -995,6 +1087,10 @@ async function buildMenu() {
         item('打字机模式', 'F9', 'toggle-typewriter'),
         item('演示（幻灯片）', 'F5', 'present'),
         { type: 'separator' },
+        item('折叠/展开当前章节', 'Alt+CmdOrCtrl+[', 'fold-toggle'),
+        item('全部折叠', undefined, 'fold-all'),
+        item('全部展开', 'Alt+CmdOrCtrl+]', 'unfold-all'),
+        { type: 'separator' },
         {
           label: '主题',
           submenu: [
@@ -1081,6 +1177,8 @@ async function createWindow(init?: DocInit): Promise<Doc> {
     folder: init?.path ? path.dirname(init.path) : getSettings().lastFolder,
     lastContent: init?.path ? init.content ?? null : null,
     encoding,
+    ownWrite: false,
+    keepNext: true,
     watcher: null,
     recoveryId: randomUUID(),
     init: init ?? null,
@@ -1289,6 +1387,7 @@ app.whenReady().then(async () => {
   applySpellcheck(s.spellcheck)
   buildMenu()
   cleanOldTmpImages()
+  history.prune().catch(() => {})
   fs.rm(undoBackupDir(), { recursive: true, force: true }).catch(() => {}) // 上次会话的撤销备份
   appReady = true
 

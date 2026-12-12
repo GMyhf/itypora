@@ -34,5 +34,10 @@ contextBridge.exposeInMainWorld('api', {
   themeCss: (id: string) => invoke('theme:css', id),
   renderSlides: (markdown: string, diagrams: Record<string, string>) => invoke('present:render', markdown, diagrams),
   setFullScreen: (on: boolean) => ipcRenderer.send('win:fullscreen', on),
+  historyList: () => invoke('history:list'),
+  historyRead: (id: string) => invoke('history:read', id),
+  historyRestore: (id: string, current: string) => invoke('history:restore', id, current),
+  historyExport: (id: string) => invoke('history:export', id),
+  historyClear: () => invoke('history:clear'),
   pathForFile: (f: File) => webUtils.getPathForFile(f),
 })
