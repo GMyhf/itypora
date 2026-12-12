@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'url'
 import { describe, expect, it } from 'vitest'
 import { headerFooterHtml, renderBody, renderHtml } from '../src/main/export'
 
@@ -82,8 +83,8 @@ describe('页内链接', () => {
   })
   it('导出到别处：保留 <base>，页内链接写全地址', async () => {
     const html = await renderHtml(md, 't', '/docs', { outFile: '/out/a.html' })
-    expect(html).toContain('<base href="file:///docs/">')
-    expect(html).toContain('href="file:///out/a.html#fn1"')
-    expect(html).toContain('href="file:///out/a.html#甲"')
+    expect(html).toContain(`<base href="${pathToFileURL('/docs')}/">`)
+    expect(html).toContain(`href="${pathToFileURL('/out/a.html')}#fn1"`)
+    expect(html).toContain(`href="${pathToFileURL('/out/a.html')}#甲"`)
   })
 })

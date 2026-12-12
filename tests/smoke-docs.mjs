@@ -105,7 +105,7 @@ await withDoc('front2.md', '---\na: 1\n---\n\n正文\n', async (t) => {
   await sleep(3000)
   check((await t.read()).toString() === '---\na: 1\n---\n\n新正文\n', '正文开头按退格不会并入 Front Matter')
   await t.win.locator('.ProseMirror pre.front-matter').click()
-  await t.win.keyboard.press('Control+Home')
+  await t.win.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
   await sleep(200) // 等选区同步
   for (let i = 0; i < 4; i++) await t.win.keyboard.press('Delete')
   await t.win.keyboard.press('Backspace')

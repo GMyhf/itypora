@@ -1,14 +1,14 @@
 import { mkdtempSync, writeFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { uploadCommandLine, uploadFile, uploadLocalImages } from '../src/main/uploader'
 
 describe.skipIf(process.platform === 'win32')('自定义上传命令不受图片路径注入', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'itypora-upl-'))
   // 文件名里带 " $() ` ;，旧实现会把它当 shell 命令执行（如 "$(open -a Calculator)）
   const evil = path.join(dir, 'a"$(whoami)`whoami`;whoami;".png')
-  writeFileSync(evil, 'x')
+  beforeAll(() => writeFileSync(evil, 'x')) // 跳过时不执行：Windows 文件名不允许带 "
   const conf = { imageUploader: 'command' as const, picgoUrl: '', uploadCommand: 'printf "https://img/%s\\n"' }
 
   it('路径原样传给命令，不执行其中的命令', async () => {
